@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from PySide6.QtWidgets import QLineEdit, QPlainTextEdit, QPushButton, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QLineEdit, QPlainTextEdit, QPushButton, QWidget
 
 from ...core import timing
 from ...core.settings import Settings
 from ...core.timing import Pace
-from ...theme.tokens import Palette
+from ...theme.tokens import SPACE, Palette
 from ..widgets.basic import Card, label, set_variant
 from ..widgets.feedback import BAND_TEXT, PaceBadge
 from .base import Page
@@ -32,13 +32,14 @@ class TimingPage(Page):
         state.rehearsalsChanged.connect(self._refresh_history)
 
         self.sync(state.settings)
+        self._refresh_history()
 
     # ── Cards ─────────────────────────────────────────────────────────────────
     def _target_card(self) -> Card:
         card = Card(
             "Slot length",
-            "Enter how long you have. The pace badge then tells you, live, whether "
-            "you are going to make it.",
+            "Enter how long you have, and the pace badge shows whether you are "
+            "on course to finish in time.",
         )
 
         self.target = QLineEdit()
@@ -46,7 +47,21 @@ class TimingPage(Page):
         self.target.setAccessibleName("Target duration")
         self.target.setToolTip("Minutes and seconds, or plain seconds. Leave empty for no target.")
         self.target.editingFinished.connect(self._on_target)
-        card.add_row("Target duration", self.target)
+        self.target.setMaximumWidth(180)
+
+        clear = QPushButton("Clear")
+        clear.setAccessibleName("Clear target duration")
+        clear.clicked.connect(self._clear_target)
+        set_variant(clear, "ghost")
+
+        entry = QWidget()
+        row = QHBoxLayout(entry)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(SPACE.sm)
+        row.addWidget(self.target, 1)
+        row.addWidget(clear)
+        row.addStretch(1)
+        card.add_row("Target duration", entry)
 
         self.required = label("—", "title")
         card.add_row(
@@ -59,17 +74,10 @@ class TimingPage(Page):
         self.badge = PaceBadge()
         card.add_row("Right now", self.badge, expand=False)
 
-        clear = QPushButton("Clear target")
-        clear.setAccessibleName("Clear target duration")
-        clear.clicked.connect(self._clear_target)
-        set_variant(clear, "ghost")
-        card.add_row("", clear, expand=False)
         return card
 
     def _history_card(self) -> Card:
-        card = Card(
-            "Recent run-throughs", "Saved automatically whenever a script plays to the end."
-        )
+        card = Card("Recent run-throughs", "Saved whenever a script plays from start to finish.")
         self.history = QPlainTextEdit()
         self.history.setReadOnly(True)
         self.history.setMinimumHeight(150)
@@ -98,9 +106,14 @@ class TimingPage(Page):
                 )
             return
 
-        self.state.update_settings(target_duration=int(seconds))
+        stored = self.state.update_settings(target_duration=int(seconds)).target_duration
         with self.guard():
-            self.target.setText(timing.format_duration(seconds))
+            self.target.setText(timing.format_duration(stored))
+        if stored != int(seconds):
+            self.notify.emit(
+                f"The longest target is {timing.format_duration(stored)}, so that is used.",
+                "warning",
+            )
         self._recalculate()
 
     def _clear_target(self) -> None:
@@ -129,7 +142,7 @@ class TimingPage(Page):
 
         if target and words:
             needed = timing.required_wpm(words, target)
-            self.required.setText(f"{needed} WPM")
+            self.required.setText(f"{needed} wpm")
             band = timing.reading_band(needed)
             colour = self._band_colour(band)
             self.required.setStyleSheet(f"color: {colour};" if colour else "")
@@ -165,7 +178,7 @@ class TimingPage(Page):
         if not runs:
             self.history.setPlainText(
                 "No run-throughs recorded yet.\n\n"
-                "Play a script all the way to the end and its timing lands here."
+                "Play a script from start to finish and its timing lands here."
             )
             return
 
@@ -175,7 +188,7 @@ class TimingPage(Page):
             header = (
                 f"{when}\n"
                 f"  {timing.format_duration(run.duration_seconds)}"
-                f"  ·  {run.word_count} words  ·  {run.average_wpm} WPM"
+                f"  ·  {run.word_count} words  ·  {run.average_wpm} wpm"
             )
             chapters = "\n".join(
                 f"      {title}: {timing.format_duration(seconds)}"
@@ -190,12 +203,14 @@ class TimingPage(Page):
         self._recalculate()
 
     def sync(self, settings: Settings) -> None:
-        with self.guard():
-            self.target.setText(
-                timing.format_duration(settings.target_duration) if settings.target_duration else ""
-            )
+        if not self.target.hasFocus():  # never replace what is being typed
+            with self.guard():
+                self.target.setText(
+                    timing.format_duration(settings.target_duration)
+                    if settings.target_duration
+                    else ""
+                )
         self._recalculate()
-        self._refresh_history()
 
     def showEvent(self, event) -> None:
         super().showEvent(event)

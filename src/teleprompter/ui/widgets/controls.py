@@ -12,16 +12,8 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from PySide6.QtCore import (
-    Property,
-    QEasingCurve,
-    QPropertyAnimation,
-    QRectF,
-    QSize,
-    Qt,
-    Signal,
-)
-from PySide6.QtGui import QColor, QPainter, QPainterPath
+from PySide6.QtCore import QEvent, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
     QAbstractButton,
     QButtonGroup,
@@ -34,7 +26,8 @@ from PySide6.QtWidgets import (
 
 from ...core.settings import Range
 from ...theme.tokens import MIN_HIT_TARGET, MOTION, RADIUS, SPACE, TYPE, Palette
-from .basic import label
+from ..motion import Tween
+from .basic import label, use_tabular_figures
 
 
 class ToggleSwitch(QAbstractButton):
@@ -42,19 +35,18 @@ class ToggleSwitch(QAbstractButton):
 
     TRACK_WIDTH = 42
     TRACK_HEIGHT = 24
+    #: Room around the track for the focus ring.
+    INSET = 3
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setCheckable(True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setFixedSize(QSize(self.TRACK_WIDTH, self.TRACK_HEIGHT))
+        self.setFixedSize(self.sizeHint())
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 
-        self._position = 0.0
         self._palette: Palette | None = None
-        self._animation = QPropertyAnimation(self, b"position", self)
-        self._animation.setDuration(MOTION.fast)
-        self._animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._slide = Tween(self, lambda _v: self.update(), MOTION.fast)
         self.toggled.connect(self._animate)
 
     def apply_palette(self, palette: Palette) -> None:
@@ -62,22 +54,14 @@ class ToggleSwitch(QAbstractButton):
         self.update()
 
     def _animate(self, checked: bool) -> None:
-        self._animation.stop()
-        self._animation.setStartValue(self._position)
-        self._animation.setEndValue(1.0 if checked else 0.0)
-        self._animation.start()
-
-    def get_position(self) -> float:
-        return self._position
-
-    def set_position(self, value: float) -> None:
-        self._position = value
-        self.update()
-
-    position = Property(float, get_position, set_position)
+        target = 1.0 if checked else 0.0
+        if self.isVisible():
+            self._slide.to(target)
+        else:
+            self._slide.jump(target)
 
     def sizeHint(self) -> QSize:
-        return QSize(self.TRACK_WIDTH, self.TRACK_HEIGHT)
+        return QSize(self.TRACK_WIDTH + 2 * self.INSET, self.TRACK_HEIGHT + 2 * self.INSET)
 
     def paintEvent(self, _event) -> None:
         palette = self._palette
@@ -87,34 +71,45 @@ class ToggleSwitch(QAbstractButton):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
 
-        track_off = QColor(palette.border_strong)
-        track_on = QColor(palette.accent)
-        track = _blend(track_off, track_on, self._position)
+        position = self._slide.value
+        track = _blend(QColor(palette.border_strong), QColor(palette.accent), position)
         if not self.isEnabled():
             track = QColor(palette.border)
+        elif self.underMouse():
+            track = _blend(track, QColor(palette.text), 0.12)
 
+        area = QRectF(self.INSET, self.INSET, self.TRACK_WIDTH, self.TRACK_HEIGHT)
         radius = self.TRACK_HEIGHT / 2
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(track)
-        painter.drawRoundedRect(QRectF(0, 0, self.TRACK_WIDTH, self.TRACK_HEIGHT), radius, radius)
+        painter.drawRoundedRect(area, radius, radius)
 
         if self.hasFocus():
+            # Outside the track: a ring in the accent colour cannot be seen on a
+            # track that is filled with it.
             painter.setBrush(Qt.BrushStyle.NoBrush)
-            focus = QColor(palette.accent)
-            focus.setAlpha(160)
-            painter.setPen(focus)
+            painter.setPen(QPen(QColor(palette.text_muted), 1.5))
+            grow = self.INSET - 1
             painter.drawRoundedRect(
-                QRectF(0.75, 0.75, self.TRACK_WIDTH - 1.5, self.TRACK_HEIGHT - 1.5), radius, radius
+                area.adjusted(-grow, -grow, grow, grow), radius + grow, radius + grow
             )
 
         knob_size = self.TRACK_HEIGHT - 6
         travel = self.TRACK_WIDTH - knob_size - 6
-        knob_x = 3 + travel * self._position
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(
-            QColor("#ffffff") if palette.is_dark or self.isChecked() else QColor(palette.surface)
+        off, on = QColor(palette.text), QColor(palette.on_accent)
+        if not palette.is_dark:
+            off = QColor(palette.surface_raised)
+        knob = _blend(off, on, position)
+        painter.setBrush(knob if self.isEnabled() else QColor(palette.text_disabled))
+        painter.drawEllipse(
+            QRectF(area.x() + 3 + travel * position, area.y() + 3, knob_size, knob_size)
         )
-        painter.drawEllipse(QRectF(knob_x, 3, knob_size, knob_size))
+
+    def event(self, event) -> bool:
+        if event.type() in (QEvent.Type.HoverEnter, QEvent.Type.HoverLeave):
+            self.update()
+        return super().event(event)
 
 
 def _blend(start: QColor, end: QColor, amount: float) -> QColor:
@@ -138,8 +133,7 @@ class SegmentedControl(QWidget):
     def __init__(self, options: Sequence[str], parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._palette: Palette | None = None
-        self._pill_x = 0.0
-        self._pill_width = 0.0
+        self._pill = Tween(self, lambda _v: self.update(), MOTION.base)
 
         layout = QHBoxLayout(self)
         layout.setContentsMargins(3, 3, 3, 3)
@@ -155,17 +149,13 @@ class SegmentedControl(QWidget):
             button.setCursor(Qt.CursorShape.PointingHandCursor)
             button.setFlat(True)
             button.setMinimumHeight(MIN_HIT_TARGET - 6)
-            button.setStyleSheet("background: transparent; border: none;")
+            button.installEventFilter(self)
             self._group.addButton(button, index)
             layout.addWidget(button, 1)
             self._buttons.append(button)
 
         self._group.idClicked.connect(self._on_clicked)
-        self.setFixedHeight(MIN_HIT_TARGET + 2)
-
-        self._animation = QPropertyAnimation(self, b"pillX", self)
-        self._animation.setDuration(MOTION.base)
-        self._animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self.setFixedHeight(MIN_HIT_TARGET + 4)
 
         if self._buttons:
             self._buttons[0].setChecked(True)
@@ -187,22 +177,18 @@ class SegmentedControl(QWidget):
             )
         self.update()
 
-    def get_pill_x(self) -> float:
-        return self._pill_x
-
-    def set_pill_x(self, value: float) -> None:
-        self._pill_x = value
-        self.update()
-
-    pillX = Property(float, get_pill_x, set_pill_x)
-
-    def current_index(self) -> int:
-        return self._group.checkedId()
+    def eventFilter(self, watched, event) -> bool:
+        # The buttons draw no border of their own, so focus is painted here.
+        if event.type() in (QEvent.Type.FocusIn, QEvent.Type.FocusOut):
+            self.update()
+        return super().eventFilter(watched, event)
 
     def set_current_index(self, index: int, *, animate: bool = True) -> None:
         if not (0 <= index < len(self._buttons)):
             return
-        if self._group.checkedId() == index and animate:
+        if self._group.checkedId() == index:
+            # Clicking an option echoes back through the settings; re-applying it
+            # would cut the pill's animation short.
             return
         self._buttons[index].setChecked(True)
         self._restyle()
@@ -214,24 +200,20 @@ class SegmentedControl(QWidget):
         self.currentChanged.emit(index)
 
     def _move_pill(self, index: int, *, animate: bool = True) -> None:
-        button = self._buttons[index]
-        target = float(button.x())
-        self._pill_width = float(button.width())
-        if not animate or not self.isVisible():
-            self.set_pill_x(target)
-            return
-        self._animation.stop()
-        self._animation.setStartValue(self._pill_x)
-        self._animation.setEndValue(target)
-        self._animation.start()
+        # Tracked as an option number, not pixels, so a resize needs no re-aiming.
+        if animate and self.isVisible():
+            self._pill.to(float(index))
+        else:
+            self._pill.jump(float(index))
 
-    def showEvent(self, event) -> None:
-        super().showEvent(event)
-        self._move_pill(max(0, self.current_index()), animate=False)
-
-    def resizeEvent(self, event) -> None:
-        super().resizeEvent(event)
-        self._move_pill(max(0, self.current_index()), animate=False)
+    def _pill_rect(self) -> QRectF:
+        low = int(self._pill.value)
+        high = min(low + 1, len(self._buttons) - 1)
+        part = self._pill.value - low
+        first, second = self._buttons[low].geometry(), self._buttons[high].geometry()
+        x = first.x() + (second.x() - first.x()) * part
+        width = first.width() + (second.width() - first.width()) * part
+        return QRectF(x, 3, width, self.height() - 6)
 
     def paintEvent(self, _event) -> None:
         palette = self._palette
@@ -240,21 +222,24 @@ class SegmentedControl(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
 
-        painter.setPen(QColor(palette.border))
+        painter.setPen(QColor(palette.border_strong))
         painter.setBrush(QColor(palette.surface_raised))
         painter.drawRoundedRect(
             QRectF(0.5, 0.5, self.width() - 1, self.height() - 1), RADIUS.md, RADIUS.md
         )
 
-        if self._pill_width <= 0:
+        if not self._buttons:
             return
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(_soft(palette.accent, 0.18 if palette.is_dark else 0.14))
-        painter.drawRoundedRect(
-            QRectF(self._pill_x, 3, self._pill_width, self.height() - 6),
-            RADIUS.sm,
-            RADIUS.sm,
-        )
+        painter.setBrush(_soft(palette.accent, 0.18 if palette.is_dark else 0.13))
+        painter.drawRoundedRect(self._pill_rect(), RADIUS.sm + 1, RADIUS.sm + 1)
+
+        for button in self._buttons:
+            if button.hasFocus():
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.setPen(QPen(QColor(palette.accent), 1.5))
+                area = QRectF(button.geometry()).adjusted(1, 1, -1, -1)
+                painter.drawRoundedRect(area, RADIUS.sm, RADIUS.sm)
 
 
 def _soft(hex_colour: str, alpha: float) -> QColor:
@@ -270,6 +255,9 @@ class LabeledSlider(QWidget):
     #: Emitted once the user lets go — expensive work can wait for this.
     editingFinished = Signal(float)
 
+    #: Any shorter and a drag of one pixel skips several values.
+    MIN_TRACK = 96
+
     def __init__(
         self,
         value_range: Range,
@@ -277,6 +265,7 @@ class LabeledSlider(QWidget):
         suffix: str = "",
         decimals: int = 1,
         formatter=None,
+        value_width: int = 58,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -291,6 +280,7 @@ class LabeledSlider(QWidget):
 
         self.slider = QSlider(Qt.Orientation.Horizontal)
         self.slider.setRange(value_range.slider_minimum, value_range.slider_maximum)
+        self.slider.setMinimumWidth(self.MIN_TRACK)
         self.slider.setSingleStep(1)
         self.slider.setPageStep(
             max(1, (value_range.slider_maximum - value_range.slider_minimum) // 10)
@@ -299,7 +289,8 @@ class LabeledSlider(QWidget):
         self.slider.sliderReleased.connect(lambda: self.editingFinished.emit(self.value()))
 
         self._chip = label("", "value")
-        self._chip.setMinimumWidth(58)
+        self._chip.setMinimumWidth(value_width)
+        use_tabular_figures(self._chip)
         self._chip.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
 
         layout.addWidget(self.slider, 1)

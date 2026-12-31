@@ -15,22 +15,22 @@ import logging
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QGuiApplication, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QButtonGroup,
     QFileDialog,
     QHBoxLayout,
-    QPushButton,
+    QMessageBox,
     QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
 
 from ..core.settings import Settings
-from ..resources import icons
 from ..services.audio import AudioMonitor
 from ..services.hotkeys import HotkeyService
 from ..state import AppState, PlaybackController
-from ..theme.tokens import MIN_HIT_TARGET, SPACE, Palette
+from ..theme.tokens import MOTION, Palette
 from . import export
+from .motion import crossfade, set_reduced
+from .nav_rail import NavRail
 from .notes_window import NotesWindow
 from .onboarding import SAMPLE_SCRIPT, WelcomeDialog
 from .pages import (
@@ -43,13 +43,14 @@ from .pages import (
 )
 from .prompter_window import PrompterWindow
 from .transport_bar import TransportBar
-from .widgets.basic import Separator, label
+from .widgets.basic import busy
+from .widgets.dialogs import Button, ask
 from .widgets.feedback import ToastHost
 
 log = logging.getLogger(__name__)
 
-NAV_WIDTH = 188
-
+#: Smallest useful window. It grows if the interface font needs more room.
+MIN_SIZE = (880, 620)
 #: Nothing is lost to a crash for longer than this.
 AUTOSAVE_INTERVAL_MS = 45_000
 #: …and a burst of typing settles into one write rather than many.
@@ -65,11 +66,10 @@ class MainWindow(QWidget):
         self._playback = playback
         self._palette: Palette | None = None
         self._ui_font = "Segoe UI"
-        self._mono_font = "Consolas"
 
         self.setObjectName("AppRoot")
         self.setWindowTitle("TelePrompter — Control Panel")
-        self.setMinimumSize(880, 620)
+        self.setMinimumSize(*MIN_SIZE)
         self.resize(1040, 760)
 
         # ── Owned windows ─────────────────────────────────────────────────────
@@ -86,6 +86,7 @@ class MainWindow(QWidget):
         self.audio.gateChanged.connect(playback.set_gate)
         self.audio.levelChanged.connect(self._on_audio_level)
         self.audio.failed.connect(self._on_audio_failed)
+        self._shut_down = False
 
         # ── Shell ─────────────────────────────────────────────────────────────
         self._build_ui()
@@ -107,7 +108,13 @@ class MainWindow(QWidget):
         # ── Wiring ────────────────────────────────────────────────────────────
         state.settingsChanged.connect(self._on_settings_changed)
         state.scriptChanged.connect(lambda _s: self._idle_save.start())
+        state.slotsChanged.connect(self._save_quietly)
         playback.positionChanged.connect(self._sync_editor_marker)
+        self.prompter.layoutChanged.connect(self._sync_editor_marker)
+        playback.aboutToPlay.connect(self._prepare_to_play)
+        playback.nothingToPlay.connect(
+            lambda: self.toast("There is no script to play yet. Write or import one first.", "info")
+        )
         playback.pausedAtMarker.connect(
             lambda: self.toasts.show_message("Paused at a [PAUSE] marker.", "info")
         )
@@ -115,7 +122,8 @@ class MainWindow(QWidget):
             lambda: self.toasts.show_message("Reached the end of the script.", "success")
         )
 
-        self._apply_service_settings(state.settings, first_run=True)
+        set_reduced(state.settings.reduce_motion)
+        self._apply_service_settings(state.settings)
 
     # ══ Construction ══════════════════════════════════════════════════════════
     def _build_ui(self) -> None:
@@ -123,7 +131,9 @@ class MainWindow(QWidget):
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
 
-        root.addWidget(self._build_nav())
+        self.nav = NavRail()
+        self.nav.pageRequested.connect(self._show_page)
+        root.addWidget(self.nav)
 
         right = QWidget()
         column = QVBoxLayout(right)
@@ -142,34 +152,6 @@ class MainWindow(QWidget):
 
         self._build_pages()
 
-    def _build_nav(self) -> QWidget:
-        rail = QWidget()
-        rail.setObjectName("NavRail")
-        rail.setFixedWidth(NAV_WIDTH)
-
-        column = QVBoxLayout(rail)
-        column.setContentsMargins(SPACE.md, SPACE.lg, SPACE.md, SPACE.lg)
-        column.setSpacing(SPACE.xs)
-
-        self._brand = label("TelePrompter", "title")
-        self._brand.setContentsMargins(SPACE.sm, 0, 0, SPACE.md)
-        column.addWidget(self._brand)
-
-        self._nav_group = QButtonGroup(self)
-        self._nav_group.setExclusive(True)
-        self._nav_buttons: list[QPushButton] = []
-        self._nav_group.idClicked.connect(self._show_page)
-
-        self._nav_container = column
-        column.addStretch(1)
-        column.addWidget(Separator())
-
-        self._hint = label("Ctrl+Enter plays · Ctrl+R rewinds", "caption", wrap=True)
-        self._hint.setContentsMargins(SPACE.sm, SPACE.sm, SPACE.sm, 0)
-        column.addWidget(self._hint)
-
-        return rail
-
     def _build_pages(self) -> None:
         self.script_page = ScriptPage(self._state, self._playback)
         self.display_page = DisplayPage(self._state, self._playback)
@@ -187,32 +169,26 @@ class MainWindow(QWidget):
             self.settings_page,
         ]
 
-        for index, page in enumerate(self.pages):
+        for page in self.pages:
             self._stack.addWidget(page)
             page.notify.connect(self.toast)
-
-            button = QPushButton(f"  {page.TITLE}")
-            button.setCheckable(True)
-            button.setMinimumHeight(MIN_HIT_TARGET + 4)
-            button.setCursor(Qt.CursorShape.PointingHandCursor)
-            button.setAccessibleName(page.TITLE)
-            button.setToolTip(f"{page.TITLE}   (Ctrl+{index + 1})")
-            self._nav_group.addButton(button, index)
-            self._nav_container.insertWidget(index + 1, button)
-            self._nav_buttons.append(button)
+            self.nav.add_page(page.TITLE, page.ICON)
 
         self.script_page.chapterRequested.connect(self.prompter.seek_to_block)
         self.script_page.exportRequested.connect(self._export_pdf)
         self.settings_page.hotkeysToggled.connect(self._on_hotkeys_toggled)
         self.settings_page.resetRequested.connect(self._reset_settings)
 
-        self._nav_buttons[0].setChecked(True)
+        self.prompter.fullscreenToggled.connect(self._on_fullscreen_toggled)
+
+        self.nav.select(0, animate=False)
         self._stack.setCurrentIndex(0)
 
     def _install_shortcuts(self) -> None:
         def bind(sequence: str, handler) -> None:
             shortcut = QShortcut(QKeySequence(sequence), self)
             shortcut.setContext(Qt.ShortcutContext.ApplicationShortcut)
+            shortcut.setAutoRepeat(False)
             shortcut.activated.connect(handler)
 
         bind("Ctrl+Return", self._playback.toggle)
@@ -229,35 +205,23 @@ class MainWindow(QWidget):
     def apply_palette(self, palette: Palette, ui_font: str, mono_font: str) -> None:
         self._palette = palette
         self._ui_font = ui_font
-        self._mono_font = mono_font
 
-        for index, page in enumerate(self.pages):
+        for page in self.pages:
             page.apply_palette(palette, ui_font, mono_font)
-            self._nav_buttons[index].setIcon(icons.icon(page.ICON, palette.text_muted, 18))
-            self._nav_buttons[index].setIconSize(icons.icon_size(18))
-
+        self.nav.apply_palette(palette)
         self.transport.apply_palette(palette)
         self.prompter.apply_palette(palette)
         self.notes.apply_palette(palette, mono_font)
         self.toasts.apply_palette(palette)
-        self._highlight_nav()
-
-    def _highlight_nav(self) -> None:
-        if self._palette is None:
-            return
-        current = self._stack.currentIndex()
-        for index, button in enumerate(self._nav_buttons):
-            colour = self._palette.accent if index == current else self._palette.text_muted
-            button.setIcon(icons.icon(self.pages[index].ICON, colour, 18))
 
     # ══ Navigation ════════════════════════════════════════════════════════════
     def _show_page(self, index: int) -> None:
-        self._stack.setCurrentIndex(index)
-        self._highlight_nav()
+        self.nav.select(index)
+        if index != self._stack.currentIndex():
+            crossfade(self._stack, lambda: self._stack.setCurrentIndex(index), MOTION.fast)
 
     def _select_page(self, index: int) -> None:
-        if 0 <= index < len(self._nav_buttons):
-            self._nav_buttons[index].setChecked(True)
+        if 0 <= index < len(self.pages):
             self._show_page(index)
 
     def _jump_chapter(self, direction: int) -> None:
@@ -270,11 +234,19 @@ class MainWindow(QWidget):
         positions = [chapter.block_index for chapter in chapters]
 
         if direction < 0:
-            candidates = [p for p in positions if p < current_block - 1]
-            target = candidates[-1] if candidates else positions[0]
+            # Just after a heading, "previous" means the chapter before it.
+            candidates = [p for p in positions if p < max(current_block - 1, 1)]
+            if not candidates:
+                self._playback.seek_to_line(0)
+                self.toast("Back at the start of the script.", "info")
+                return
+            target = candidates[-1]
         else:
             candidates = [p for p in positions if p > current_block]
-            target = candidates[0] if candidates else positions[-1]
+            if not candidates:
+                self.toast("This is the last chapter.", "info")
+                return
+            target = candidates[0]
 
         self.prompter.seek_to_block(target)
         title = next(c.title for c in chapters if c.block_index == target)
@@ -284,14 +256,18 @@ class MainWindow(QWidget):
     def _on_settings_changed(self, settings: Settings) -> None:
         for page in self.pages:
             page.sync(settings)
+        set_reduced(settings.reduce_motion)
         self._apply_service_settings(settings)
+        self._fit_minimum_width()
         self._idle_save.start()
 
-    def _apply_service_settings(self, settings: Settings, *, first_run: bool = False) -> None:
+    def _apply_service_settings(self, settings: Settings) -> None:
+        self.audio.set_threshold(settings.mic_threshold)
         if settings.mic_enabled and not self.audio.running:
             if not self.audio.start():
                 self._state.update_settings(mic_enabled=False)
             else:
+                self._playback.set_gate(self.audio.gate)
                 self.audio_page.set_status("Listening")
         elif not settings.mic_enabled and self.audio.running:
             self.audio.stop()
@@ -303,17 +279,30 @@ class MainWindow(QWidget):
             if settings.global_hotkeys_enabled and not active:
                 self._state.update_settings(global_hotkeys_enabled=False)
 
-        if first_run and settings.prompter_screen:
-            for screen in QGuiApplication.screens():
-                if screen.name() == settings.prompter_screen:
-                    self.prompter.move_to_screen(screen, settings.prompter_fullscreen)
-                    break
+    def restore_prompter(self) -> None:
+        """Show the prompter on the screen, and at the size, it was last given."""
+        settings = self._state.settings
+        saved = next(
+            (s for s in QGuiApplication.screens() if s.name() == settings.prompter_screen),
+            self.prompter.screen(),
+        )
+        self.prompter.move_to_screen(saved, settings.prompter_fullscreen)
+
+    def _on_fullscreen_toggled(self, fullscreen: bool) -> None:
+        """F11 and Escape change the window directly; keep the setting truthful."""
+        self._state.update_settings(prompter_fullscreen=fullscreen)
 
     def _on_hotkeys_toggled(self, enabled: bool) -> None:
         self._state.update_settings(global_hotkeys_enabled=enabled)
 
     def _on_hotkey(self, action: str) -> None:
         """Runs on the GUI thread — the service marshals it across for us."""
+        if not self.hotkeys.active:
+            return  # queued just before the shortcuts were switched off
+        if QGuiApplication.applicationState() == Qt.ApplicationState.ApplicationActive:
+            # The hook sees keys pressed in this application too. Here they are
+            # either text being typed or already handled by the prompter.
+            return
         if action == "toggle":
             self._playback.toggle()
         elif action == "reset":
@@ -348,18 +337,23 @@ class MainWindow(QWidget):
         dialog.exec()
         self._state.update_settings(onboarding_done=True)
         if dialog.wants_sample:
-            self.script_page.set_text(SAMPLE_SCRIPT)
+            self.script_page.load_script(SAMPLE_SCRIPT)
             self.toast("Sample script loaded — press Play to see how it reads.", "info")
 
     def _show_prompter(self) -> None:
         self.prompter.show()
         self.prompter.raise_()
 
-    def _sync_editor_marker(self, _scroll_y: float) -> None:
+    def _prepare_to_play(self) -> None:
+        self.script_page.flush_now()
+        self.prompter.refresh_layout()
+
+    def _sync_editor_marker(self, _scroll_y: float = 0.0) -> None:
         block_index = self.prompter.current_block_index()
         blocks = self._state.script.blocks
         if 0 <= block_index < len(blocks):
             self.script_page.mark_reading_line(blocks[block_index].source_line)
+            self.script_page.outline.highlight_block(block_index)
 
     def _export_pdf(self) -> None:
         self.script_page.flush_now()
@@ -373,49 +367,88 @@ class MainWindow(QWidget):
         if not path:
             return
 
-        error = export.export_script_to_pdf(self._state.script, path, font_family=self._ui_font)
+        with busy():
+            error = export.export_script_to_pdf(self._state.script, path, font_family=self._ui_font)
         if error:
             self.toast(error, "error")
         else:
             self.toast(f"Exported to {path}", "success")
 
     def _reset_settings(self) -> None:
+        if self.prompter.isFullScreen():
+            self.prompter.toggle_fullscreen()
         self._state.reset_settings()
         self.toast("Settings restored to their defaults.", "info")
 
     def _save_quietly(self) -> None:
-        self.script_page.flush_now()
-        error = self._state.save()
-        if error:
-            self.toast(error, "error")
+        self._save()
 
     def _save_now(self) -> None:
-        self._save_quietly()
-        self.toast("Saved.", "success")
+        if self._save(force=True):
+            self.toast("Saved.", "success")
+
+    def _save(self, *, force: bool = False) -> bool:
+        self.script_page.flush_now()
+        error = self._state.save(force=force)
+        if error:
+            self.toast(error, "error")
+        return error is None
 
     # ══ Window events ═════════════════════════════════════════════════════════
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
-        self.toasts.parent_resized()
+        self._place_toasts()
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
-        self.toasts.parent_resized()
+        self._fit_minimum_width()
+        self._place_toasts()
+
+    def _fit_minimum_width(self) -> None:
+        """Never let the window get too narrow for the controls in this font."""
+        needed = self.nav.width() + self.transport.minimumSizeHint().width()
+        self.setMinimumWidth(max(MIN_SIZE[0], needed))
+
+    def _place_toasts(self) -> None:
+        self.toasts.set_floor(self.transport.sizeHint().height())
 
     def shutdown(self) -> None:
-        """Release everything this window owns. Called from the app teardown."""
+        """Release everything this window owns. Closing the window and leaving the
+        application both end up here, so only the first call does anything."""
+        if self._shut_down:
+            return
+        self._shut_down = True
+        self.script_page.flush_now()
+        error = self._state.save()
+        if error:
+            log.error("Final save failed: %s", error)
         self._autosave.stop()
         self._idle_save.stop()
         self._playback.shutdown()
         self.audio.stop()
         self.hotkeys.shutdown()
-        self.script_page.flush_now()
-        error = self._state.save()
-        if error:
-            log.error("Final save failed: %s", error)
         self.notes.close()
         self.prompter.close()
 
     def closeEvent(self, event) -> None:
+        while not self._shut_down:
+            self.script_page.flush_now()
+            error = self._state.save()
+            if error is None:
+                break
+            question = f"{error}\n\nClosing now loses the changes made since the last save."
+            answer = ask(
+                self,
+                "Close without saving?",
+                question,
+                Button.Retry,
+                Button.Discard,
+                icon=QMessageBox.Icon.Warning,
+            )
+            if answer == Button.Discard:
+                break
+            if answer != Button.Retry:
+                event.ignore()
+                return
         self.shutdown()
         event.accept()

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from teleprompter.core.settings import LIMITS, Range, Settings, normalize_hex
+from teleprompter.core.settings import LIMITS, Range, RehearsalRun, Settings, normalize_hex
 
 
 def test_defaults_are_valid():
@@ -105,3 +105,13 @@ def test_range_clamps():
     r = Range(0.0, 10.0, 0.5)
     assert r.clamp(-1) == 0.0
     assert r.clamp(99) == 10.0
+
+
+def test_an_absurdly_large_number_falls_back_to_the_default():
+    assert Settings.from_dict({"speed": 10**400}).speed == Settings().speed
+
+
+@pytest.mark.parametrize("duration", [float("nan"), 1e-320, 1e-310, 0.0])
+def test_an_impossible_run_has_no_speed(duration):
+    run = RehearsalRun(finished_at="x", duration_seconds=duration, word_count=10**6)
+    assert run.average_wpm == 0

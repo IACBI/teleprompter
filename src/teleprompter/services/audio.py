@@ -15,6 +15,8 @@ import logging
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
+from ..extras import missing_package
+
 log = logging.getLogger(__name__)
 
 try:
@@ -30,6 +32,8 @@ except Exception:
 SAMPLE_RATE = 16_000
 BLOCK_SIZE = 512
 POLL_INTERVAL_MS = 50
+#: A working microphone delivers a block every 32 ms, silence included.
+STALLED_AFTER_MS = 3000
 
 #: How quickly the gate opens and closes, as a per-poll blend factor. Opening
 #: fast avoids clipping the first word; closing slowly avoids stuttering during
@@ -54,6 +58,9 @@ class AudioMonitor(QObject):
         self._threshold = 0.025
         self._level = 0.0  # written by the audio thread, read by the poll timer
         self._gate = 0.0
+        self._blocks = 0  # written by the audio thread too
+        self._last_block = -1
+        self._silent_polls = 0
 
         self._poll = QTimer(self)
         self._poll.setInterval(POLL_INTERVAL_MS)
@@ -79,10 +86,7 @@ class AudioMonitor(QObject):
         if self._stream is not None:
             return True
         if not AUDIO_AVAILABLE:
-            self.failed.emit(
-                "Voice detection needs extra packages.\n\n"
-                "Install them with:  pip install sounddevice numpy"
-            )
+            self.failed.emit(missing_package("Voice detection is", "sounddevice numpy"))
             return False
 
         try:
@@ -95,35 +99,52 @@ class AudioMonitor(QObject):
             self._stream.start()
         except Exception as exc:
             log.warning("Microphone capture could not start: %s", exc)
-            self._stream = None
+            self._close_stream()
             self.failed.emit(f"The microphone could not be opened.\n\n{exc}")
             return False
 
+        self._last_block = -1
+        self._silent_polls = 0
         self._poll.start()
         return True
 
     def stop(self) -> None:
         """Close the stream and release the device."""
         self._poll.stop()
-        stream, self._stream = self._stream, None
-        if stream is not None:
-            try:
-                stream.stop()
-                stream.close()
-            except Exception:
-                log.debug("Microphone stream did not close cleanly", exc_info=True)
+        self._close_stream()
         self._level = 0.0
         self._gate = 0.0
         self.gateChanged.emit(0.0)
         self.levelChanged.emit(0.0)
 
+    def _close_stream(self) -> None:
+        stream, self._stream = self._stream, None
+        if stream is None:
+            return
+        # Separately: a stream that refuses to stop must still give up the device.
+        for step in (stream.stop, stream.close):
+            try:
+                step()
+            except Exception:
+                log.debug("Microphone stream did not close cleanly", exc_info=True)
+
     # ── Audio thread ──────────────────────────────────────────────────────────
     def _on_audio(self, indata, _frames, _time, _status) -> None:
         """Runs on PortAudio's realtime thread — keep this tiny and allocation-free."""
         self._level = float(_np.sqrt(_np.mean(_np.square(indata))))
+        self._blocks += 1
 
     # ── GUI thread ────────────────────────────────────────────────────────────
     def _emit_state(self) -> None:
+        # An unplugged microphone simply stops calling back. The last level would
+        # then hold the gate open, or shut, for good.
+        self._silent_polls = self._silent_polls + 1 if self._blocks == self._last_block else 0
+        self._last_block = self._blocks
+        if self._silent_polls * POLL_INTERVAL_MS >= STALLED_AFTER_MS:
+            self.stop()
+            self.failed.emit("The microphone stopped responding, so voice detection is off.")
+            return
+
         level = self._level
         target = 1.0 if level > self._threshold else 0.0
         blend = ATTACK if target > self._gate else RELEASE

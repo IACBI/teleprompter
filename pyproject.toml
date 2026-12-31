@@ -62,7 +62,6 @@ target-version = "py310"
 src = ["src", "tests"]
 # The 1.x single-file build is kept for reference only; it is not shipped and is
 # not held to the new style.
-extend-exclude = ["legacy"]
 
 [tool.ruff.lint]
 select = [

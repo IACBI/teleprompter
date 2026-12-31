@@ -8,7 +8,6 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QHBoxLayout,
     QInputDialog,
-    QMessageBox,
     QSplitter,
     QVBoxLayout,
     QWidget,
@@ -17,7 +16,8 @@ from PySide6.QtWidgets import (
 from ...core.settings import Settings
 from ...storage import importers
 from ...theme.tokens import SPACE, Palette
-from ..widgets.basic import IconButton, label
+from ..widgets.basic import IconButton, busy, label
+from ..widgets.dialogs import Button, ask, tell
 from ..widgets.editor import ScriptEditor
 from ..widgets.outline import ChapterOutline
 from .base import Page
@@ -40,12 +40,15 @@ class ScriptPage(Page):
 
         # The editor wants the whole page, so this one skips the scroll area
         # padding used by the settings pages.
-        self.content.setContentsMargins(SPACE.lg, SPACE.lg, SPACE.lg, SPACE.lg)
+        self.content.setContentsMargins(SPACE.xl, SPACE.lg, SPACE.xl, SPACE.lg)
 
         self._debounce = QTimer(self)
         self._debounce.setSingleShot(True)
         self._debounce.setInterval(TYPING_DEBOUNCE_MS)
         self._debounce.timeout.connect(self._flush_text)
+
+        #: The saved script being edited; empty for one that has no name yet.
+        self._current_slot = ""
 
         self.content.addLayout(self._build_toolbar())
 
@@ -151,9 +154,19 @@ class ScriptPage(Page):
         self._debounce.stop()
         self._flush_text()
 
-    def set_text(self, text: str) -> None:
-        self.editor.setPlainText(text)
+    def load_script(self, text: str) -> None:
+        """Put a different script in the editor and start it from the top."""
+        self.playback.reset()
+        self.editor.replace_text(text)
         self.flush_now()
+
+    def _may_replace(self, incoming: str, action: str) -> bool:
+        """Ask before text that is not empty and not the same gets replaced."""
+        current = self.editor.toPlainText()
+        if not current.strip() or current == incoming:
+            return True
+        text = f"{action} will replace what is in the editor."
+        return ask(self, "Replace the current script?", text, Button.Open) == Button.Open
 
     def mark_reading_line(self, source_line: int) -> None:
         self.editor.mark_line(source_line)
@@ -164,9 +177,9 @@ class ScriptPage(Page):
         self._slots.blockSignals(True)
         self._slots.clear()
         self._slots.addItems(self.state.slot_names())
-        index = self._slots.findText(current)
-        if index >= 0:
-            self._slots.setCurrentIndex(index)
+        if self._slots.count():
+            # Set explicitly: with a placeholder, Qt would leave nothing selected.
+            self._slots.setCurrentIndex(max(0, self._slots.findText(current)))
         self._slots.blockSignals(False)
 
         has_slots = self._slots.count() > 0
@@ -178,53 +191,52 @@ class ScriptPage(Page):
 
     def _save_slot(self) -> None:
         self.flush_now()
-        suggestion = self._slots.currentText() or "Untitled script"
+        text = self.editor.toPlainText()
         name, accepted = QInputDialog.getText(
-            self, "Save script", "Name this script:", text=suggestion
+            self, "Save script", "Name this script:", text=self._current_slot or "Untitled script"
         )
-        if not accepted or not name.strip():
+        name = name.strip()
+        if not accepted or not name:
             return
-        if self.state.save_slot(name, self.editor.toPlainText()):
+        existing = self.state.slot_text(name)
+        if name != self._current_slot and existing is not None and existing != text:
+            question = f"“{name}” already holds a different script. Saving will replace it."
+            if ask(self, "Replace the saved script?", question, Button.Save) != Button.Save:
+                return
+        if self.state.save_slot(name, text):
+            self._current_slot = name
             self._refresh_slots()
-            index = self._slots.findText(name.strip())
+            index = self._slots.findText(name)
             if index >= 0:
                 self._slots.setCurrentIndex(index)
-            self.notify.emit(f"Saved as “{name.strip()}”.", "success")
+            self.notify.emit(f"Saved as “{name}”.", "success")
         else:
-            self.notify.emit("That script could not be saved — it may be too large.", "error")
+            self.notify.emit(
+                "That script could not be saved. It is too long, or there are too many saved scripts.",
+                "error",
+            )
 
     def _open_slot(self) -> None:
         name = self._slots.currentText()
         text = self.state.slot_text(name)
         if text is None:
             return
-        if self.editor.toPlainText().strip() and text != self.editor.toPlainText():
-            confirm = QMessageBox.question(
-                self,
-                "Replace the current script?",
-                f"Opening “{name}” will replace what is in the editor.",
-                QMessageBox.StandardButton.Open | QMessageBox.StandardButton.Cancel,
-                QMessageBox.StandardButton.Cancel,
-            )
-            if confirm != QMessageBox.StandardButton.Open:
-                return
-        self.set_text(text)
+        if not self._may_replace(text, f"Opening “{name}”"):
+            return
+        self.load_script(text)
+        self._current_slot = name
         self.notify.emit(f"Opened “{name}”.", "info")
 
     def _delete_slot(self) -> None:
         name = self._slots.currentText()
         if not name:
             return
-        confirm = QMessageBox.question(
-            self,
-            "Delete saved script?",
-            f"“{name}” will be removed. This cannot be undone.",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
-            QMessageBox.StandardButton.Cancel,
-        )
-        if confirm != QMessageBox.StandardButton.Yes:
+        text = f"“{name}” will be removed. This cannot be undone."
+        if ask(self, "Delete saved script?", text, Button.Yes) != Button.Yes:
             return
         if self.state.delete_slot(name):
+            if name == self._current_slot:
+                self._current_slot = ""
             self._refresh_slots()
             self.notify.emit(f"Deleted “{name}”.", "info")
 
@@ -242,12 +254,16 @@ class ScriptPage(Page):
         if not path:
             return
 
-        result = importers.read_script_file(path)
+        with busy():
+            result = importers.read_script_file(path)
         if not result.ok:
-            QMessageBox.warning(self, "This file could not be imported", result.error or "")
+            tell(self, "This file could not be imported", result.error or "")
+            return
+        if not self._may_replace(result.text, "Importing this file"):
             return
 
-        self.set_text(result.text)
+        self.load_script(result.text)
+        self._current_slot = ""
         self.state.remember_file(path)
         if result.warning:
             self.notify.emit(result.warning, "warning")

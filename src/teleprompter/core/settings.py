@@ -17,7 +17,18 @@ from dataclasses import dataclass, field
 from typing import Any, Final
 
 ALIGNMENTS: Final = ("left", "center", "right")
-UI_THEMES: Final = ("dark", "light", "system")
+#: ``dark``, ``light`` and ``system`` date from 2.0; the others came later. The
+#: palettes behind these names live in :mod:`teleprompter.theme.tokens`.
+UI_THEMES: Final = (
+    "dark",
+    "midnight",
+    "moss",
+    "plum",
+    "light",
+    "paper",
+    "contrast",
+    "system",
+)
 SPEED_MODES: Final = ("smooth", "instant")
 
 _HEX_RE = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")
@@ -69,7 +80,7 @@ def _clamp(name: str, value: Any, fallback: float) -> float:
     limit = LIMITS[name]
     try:
         return limit.clamp(float(value))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return limit.clamp(fallback)
 
 
@@ -114,6 +125,7 @@ class Settings:
     bg_color: str = "#000000"
     bg_opacity: float = 0.72
     ui_theme: str = "dark"
+    reduce_motion: bool = False
 
     # ── Reading ───────────────────────────────────────────────────────────────
     focus_ratio: float = 0.45
@@ -164,6 +176,7 @@ class Settings:
         set_(self, "bg_color", normalize_hex(self.bg_color, "#000000"))
         set_(self, "bg_opacity", _clamp("bg_opacity", self.bg_opacity, 0.72))
         set_(self, "ui_theme", _as_choice(self.ui_theme, UI_THEMES, "dark"))
+        set_(self, "reduce_motion", _as_bool(self.reduce_motion, False))
 
         set_(self, "focus_ratio", _clamp("focus_ratio", self.focus_ratio, 0.45))
         set_(self, "word_highlight", _as_bool(self.word_highlight, True))
@@ -204,8 +217,6 @@ class Settings:
         return cls(**{k: v for k, v in data.items() if k in known})
 
 
-DEFAULT_SETTINGS: Final = Settings()
-
 #: Presets a user can pick without opening the colour dialogs.
 PROMPTER_THEMES: Final[dict[str, dict[str, Any]]] = {
     "Studio Dark": {"bg_color": "#000000", "text_color": "#ffffff", "bg_opacity": 0.72},
@@ -214,6 +225,9 @@ PROMPTER_THEMES: Final[dict[str, dict[str, Any]]] = {
     "Solarized": {"bg_color": "#002b36", "text_color": "#fdf6e3", "bg_opacity": 0.90},
     "Cinema Blue": {"bg_color": "#050a1e", "text_color": "#b4d7ff", "bg_opacity": 0.87},
     "Amber Night": {"bg_color": "#0d0a05", "text_color": "#ffcf7a", "bg_opacity": 0.88},
+    # Softer than white on black, for long reads close to the glass.
+    "Soft Charcoal": {"bg_color": "#17191d", "text_color": "#e3e1da", "bg_opacity": 0.92},
+    "Sage Night": {"bg_color": "#0f1613", "text_color": "#cfe3d4", "bg_opacity": 0.92},
 }
 
 
@@ -239,4 +253,7 @@ class RehearsalRun:
     def average_wpm(self) -> int:
         if self.duration_seconds <= 0:
             return 0
-        return round(self.word_count / (self.duration_seconds / 60.0))
+        try:
+            return round(self.word_count / (self.duration_seconds / 60.0))
+        except (ArithmeticError, ValueError):  # a figure no real run could have
+            return 0

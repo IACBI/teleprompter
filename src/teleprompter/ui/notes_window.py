@@ -18,7 +18,7 @@ from PySide6.QtWidgets import QPlainTextEdit, QVBoxLayout, QWidget
 from ..theme.tokens import RADIUS, SPACE, TYPE, Palette
 from .widgets.basic import Separator, label
 
-NO_NOTE = "—"
+NO_NOTE = "No note on this line."
 EMPTY_HINT = "No notes yet.\n\nWrite [[a note like this]] anywhere in your script and it will appear here, never on the prompter."
 
 
@@ -29,6 +29,8 @@ class NotesWindow(QWidget):
         super().__init__(parent)
         self.setWindowTitle("TelePrompter — Presenter Notes")
         self.setWindowFlags(Qt.WindowType.Tool | Qt.WindowType.WindowStaysOnTopHint)
+        # macOS hides tool windows as soon as another application is in front.
+        self.setAttribute(Qt.WidgetAttribute.WA_MacAlwaysShowToolWindow)
         self.setObjectName("AppRoot")
         self.resize(420, 380)
         self.setMinimumSize(300, 240)
@@ -36,6 +38,8 @@ class NotesWindow(QWidget):
         self._palette: Palette | None = None
         self._notes: dict[int, str] = {}
         self._lines: tuple = ()
+        self._note_of_block: dict[int, str] = {}
+        self._overview = EMPTY_HINT
         self._current_line = -1
 
         column = QVBoxLayout(self)
@@ -76,13 +80,13 @@ class NotesWindow(QWidget):
         palette = self._palette
         if palette is None:
             return
-        active = bool(self._notes.get(self._current_line))
-        colour = palette.accent if active else palette.text_subtle
+        active = bool(self._note_at(self._current_line))
+        colour = palette.text if active else palette.text_subtle
         background = palette.surface_raised if active else palette.surface
         border = palette.accent if active else palette.border
         self._current.setStyleSheet(
             f"background: {background}; color: {colour};"
-            f" border: 1px solid {border}; border-left: 3px solid {border};"
+            f" border: 1px solid {border};"
             f" border-radius: {RADIUS.md}px; padding: {SPACE.md}px;"
         )
 
@@ -92,9 +96,12 @@ class NotesWindow(QWidget):
         self._notes = dict(notes)
         self._lines = lines
 
-        if not notes:
-            self._all.setPlainText(EMPTY_HINT)
-        else:
+        self._note_of_block = {
+            lines[index].block_index: note for index, note in notes.items() if index < len(lines)
+        }
+
+        overview = EMPTY_HINT
+        if notes:
             entries = []
             for line_index in sorted(notes):
                 context = ""
@@ -103,15 +110,24 @@ class NotesWindow(QWidget):
                     if len(lines[line_index].text) > 56:
                         context += "…"
                 entries.append(f"{context or '(blank line)'}\n    → {notes[line_index]}")
-            self._all.setPlainText("\n\n".join(entries))
+            overview = "\n\n".join(entries)
+        if overview != self._overview:
+            self._overview = overview
+            self._all.setPlainText(overview)
 
         self.set_current_line(self._current_line, force=True)
+
+    def _note_at(self, line_index: int) -> str | None:
+        """A note belongs to its whole paragraph, however many lines that takes."""
+        if not 0 <= line_index < len(self._lines):
+            return None
+        return self._note_of_block.get(self._lines[line_index].block_index)
 
     def set_current_line(self, line_index: int, *, force: bool = False) -> None:
         if line_index == self._current_line and not force:
             return
         self._current_line = line_index
-        note = self._notes.get(line_index)
+        note = self._note_at(line_index)
         self._current.setText(note or NO_NOTE)
-        self._current.setAccessibleDescription(note or "No note on this line")
+        self._current.setAccessibleDescription(note or NO_NOTE)
         self._restyle_current()

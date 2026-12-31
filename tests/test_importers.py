@@ -167,3 +167,23 @@ def test_a_pdf_over_the_file_size_limit_is_refused_before_it_is_opened(tmp_path,
     result = read_script_file(path, pdf_reader=never_opened)
     assert not result.ok
     assert "import limit" in result.error
+
+
+def test_a_file_of_nothing_but_line_breaks_is_refused(tmp_path):
+    path = write(tmp_path, "lines.txt", b"\n" * (importers.MAX_LINES + 1))
+    result = read_script_file(path)
+    assert not result.ok and "lines" in result.error
+
+
+def test_unicode_line_separators_become_real_lines(tmp_path):
+    path = write(tmp_path, "soft.txt", "one\u2028two\u2029three".encode())
+    assert read_script_file(path).text == "one\ntwo\nthree"
+
+
+def test_a_folder_is_not_a_script(tmp_path):
+    assert not read_script_file(tmp_path).ok
+
+
+def test_a_text_mark_in_front_of_binary_data_does_not_let_it_in(tmp_path):
+    path = write(tmp_path, "odd.txt", b"\xff\xfe" + b"\x00\xd8\x00" * 3)
+    assert not read_script_file(path).ok

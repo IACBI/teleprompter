@@ -6,6 +6,8 @@ from teleprompter.core.layout import (
     MeasureCache,
     break_long_word,
     build_layout,
+    carry_position,
+    chapter_at,
     line_origin_x,
     wrap_words,
 )
@@ -136,3 +138,52 @@ def test_a_multi_megabyte_token_splits_in_linear_time():
     pieces = break_long_word(word, 100, len)
     assert time.perf_counter() - start < 2.0
     assert "".join(pieces) == word
+
+
+def test_no_line_is_wider_than_the_column_even_in_an_endless_token():
+    layout = build_layout(parse_script("W" * 200_000), 100, fake_measure, SPACE_WIDTH)
+    assert max(line.width for line in layout.lines) <= 100
+    assert "".join(line.text for line in layout.lines) == "W" * 200_000
+
+
+def test_remembered_paragraphs_wrap_exactly_like_fresh_ones():
+    remembered: dict = {}
+    for text in ("one two three\nfour five six", "one two three\nnew line\nfour five six", ""):
+        script = parse_script(text)
+        reused = build_layout(script, 70, fake_measure, SPACE_WIDTH, remembered)
+        assert reused == build_layout(script, 70, fake_measure, SPACE_WIDTH)
+    assert len(remembered) <= 3
+
+
+def test_chapter_at():
+    chapters = ((2, "One"), (5, "Two"))
+    assert [chapter_at(chapters, line) for line in (0, 2, 4, 5, 99)] == [-1, 0, 0, 1, 1]
+
+
+def _reading(text_before: str, text_after: str, position: float, widths=(200, 200)) -> str:
+    """The line under the eye after an edit or a re-wrap, given where it was."""
+    old, new = parse_script(text_before), parse_script(text_after)
+    before = build_layout(old, widths[0], fake_measure, SPACE_WIDTH)
+    after = build_layout(new, widths[1], fake_measure, SPACE_WIDTH)
+    return after.lines[int(carry_position(position, before, after, old, new))].text
+
+
+def test_editing_around_the_reader_leaves_them_on_the_same_line():
+    lines = [f"line {n}" for n in range(100)]
+    text = "\n".join(lines)
+    assert _reading(text, text + "\nmore" * 100, 50) == "line 50"
+    assert _reading(text, "new\n" * 30 + text, 50) == "line 50"
+    assert _reading(text, "\n".join(lines[20:]), 50) == "line 50"
+    assert _reading(text, text.replace("line 50", "line fifty"), 50) == "line fifty"
+
+
+def test_rewrapping_keeps_the_reader_in_the_same_paragraph():
+    text = "\n".join(f"p{n} aaaa bbbb cccc dddd" for n in range(40))
+    assert _reading(text, text, 20, widths=(300, 80)).startswith("p20")
+
+
+def test_deleting_everything_goes_back_to_the_top():
+    old, new = parse_script("a\nb\nc"), parse_script("")
+    before = build_layout(old, 100, fake_measure, SPACE_WIDTH)
+    after = build_layout(new, 100, fake_measure, SPACE_WIDTH)
+    assert carry_position(2.0, before, after, old, new) == 0.0

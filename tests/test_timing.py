@@ -136,3 +136,12 @@ def test_duration_parsing(text, seconds):
 @pytest.mark.parametrize("text", ["", "abc", "1:2:3:4", "-5", "1.5"])
 def test_invalid_durations_return_none(text):
     assert parse_duration(text) is None
+
+
+def test_running_over_is_late_even_at_the_end():
+    assert pace_of(1.0, 200.0, 100.0) is Pace.BEHIND
+
+
+@pytest.mark.parametrize("text", ["²", "1:²", "9" * 400, "1:2:3:4"])
+def test_durations_that_cannot_be_read(text):
+    assert parse_duration(text) is None

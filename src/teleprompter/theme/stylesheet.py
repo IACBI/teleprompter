@@ -38,7 +38,8 @@ def build_stylesheet(
 
     def image(name: str, fallback: str = "none") -> str:
         path = glyphs.get(name)
-        return f"url({path})" if path else fallback
+        # Quoted, because a folder such as O'Brien would otherwise end the rule.
+        return f'url("{path}")' if path else fallback
 
     return f"""
 /* ══ Base ══════════════════════════════════════════════════════════════════ */
@@ -57,17 +58,11 @@ QToolTip {{
     background: {p.surface_overlay};
     color: {p.text};
     border: 1px solid {p.border_strong};
-    border-radius: {RADIUS.sm}px;
     padding: {SPACE.xs}px {SPACE.sm}px;
     font-size: {TYPE.small}px;
 }}
 
 /* ══ Typography roles ══════════════════════════════════════════════════════ */
-QLabel[role="display"] {{
-    font-size: {TYPE.display}px;
-    font-weight: {TYPE.weight_semibold};
-    color: {p.text};
-}}
 QLabel[role="heading"] {{
     font-size: {TYPE.heading}px;
     font-weight: {TYPE.weight_semibold};
@@ -77,10 +72,14 @@ QLabel[role="title"] {{
     font-weight: {TYPE.weight_semibold};
 }}
 QLabel[role="section"] {{
-    font-size: {TYPE.caption}px;
+    font-size: {TYPE.small}px;
     font-weight: {TYPE.weight_semibold};
-    color: {p.text_subtle};
-    letter-spacing: 1px;
+    color: {p.text_muted};
+}}
+QLabel[role="field"] {{ color: {p.text}; }}
+QLabel[role="readout"] {{
+    font-size: {TYPE.body_large}px;
+    font-weight: {TYPE.weight_semibold};
 }}
 QLabel[role="muted"] {{ color: {p.text_muted}; }}
 QLabel[role="caption"] {{
@@ -107,6 +106,19 @@ Card, #Card {{
 }}
 Card[emphasis="raised"] {{
     background: {p.surface_raised};
+}}
+#TransportBar {{
+    background: {p.surface};
+    border-top: 1px solid {p.border};
+}}
+#PaceBadge {{
+    background: {p.surface_overlay};
+    border-radius: 14px;
+}}
+#Toast {{
+    background: {p.surface_overlay};
+    border: 1px solid {p.border_strong};
+    border-radius: {RADIUS.md}px;
 }}
 #Separator {{
     background: {p.border};
@@ -160,13 +172,13 @@ QPushButton[variant="primary"]:disabled {{
     border-color: {p.border};
 }}
 
-/* Buttons that set their own geometry in code. A stylesheet min-height wins
-   over setFixedSize, which silently squashes icon and touch buttons — this
-   rule stands down so the programmatic size stands. */
+/* Icon buttons. A stylesheet minimum replaces the one setFixedSize asked for, so
+   the size is repeated here; with 0 a narrow window squeezes them to slivers.
+   Sheet sizes exclude the 1px border on each side. */
 QPushButton[shape="fixed"] {{
     padding: 0;
-    min-width: 0;
-    min-height: 0;
+    min-width: {MIN_HIT_TARGET - 2}px;
+    min-height: {MIN_HIT_TARGET - 2}px;
 }}
 
 QPushButton[variant="ghost"] {{
@@ -179,6 +191,11 @@ QPushButton[variant="ghost"]:hover {{
     color: {p.text};
 }}
 QPushButton[variant="ghost"]:pressed {{ background: {p.border}; }}
+QPushButton[variant="ghost"]:disabled {{
+    background: transparent;
+    border-color: transparent;
+    color: {p.text_disabled};
+}}
 
 QPushButton[variant="danger"] {{
     background: transparent;
@@ -187,9 +204,10 @@ QPushButton[variant="danger"] {{
 }}
 QPushButton[variant="danger"]:hover {{
     background: {p.danger};
-    color: #ffffff;
+    color: {p.bg if p.is_dark else p.surface};
     border-color: {p.danger};
 }}
+QPushButton[variant="danger"]:focus {{ border-color: {p.danger}; }}
 
 QPushButton[variant="accentSoft"] {{
     background: {p.accent_soft};
@@ -197,6 +215,11 @@ QPushButton[variant="accentSoft"] {{
     border: 1px solid transparent;
 }}
 QPushButton[variant="accentSoft"]:hover {{ border-color: {p.accent}; }}
+
+/* On a filled accent button an accent-coloured ring is invisible. */
+QPushButton[variant="primary"]:focus {{ border: 2px solid {p.text}; }}
+QPushButton[variant="ghost"]:focus,
+QPushButton[variant="accentSoft"]:focus {{ border: 1px solid {p.accent}; }}
 
 /* Colour pickers: the swatch is painted on top, so leave room for it. */
 QPushButton[variant="swatch"] {{
@@ -224,8 +247,9 @@ QPushButton[variant="swatch"] {{
     background: {p.surface_overlay};
     color: {p.text};
 }}
+/* The selection pill is painted by the rail so that it can slide. */
 #NavRail QPushButton:checked {{
-    background: {p.accent_soft};
+    background: transparent;
     color: {p.accent};
     font-weight: {TYPE.weight_semibold};
 }}
@@ -270,8 +294,8 @@ QComboBox {{
     color: {p.text};
     border: 1px solid {p.border_strong};
     border-radius: {RADIUS.md}px;
-    padding: {SPACE.sm}px {SPACE.md}px;
-    min-height: {MIN_HIT_TARGET - 2 * SPACE.sm}px;
+    padding: {SPACE.xs}px {SPACE.md}px;
+    min-height: {MIN_HIT_TARGET - SPACE.xs}px;
 }}
 QComboBox:hover {{ background: {p.surface_overlay}; }}
 QComboBox:focus {{ border-color: {p.accent}; }}
@@ -322,7 +346,7 @@ QSlider::handle:horizontal:hover {{
     border-radius: 9px;
 }}
 QSlider::handle:horizontal:pressed {{ background: {p.accent_pressed}; }}
-QSlider:focus::handle:horizontal {{ border-color: {p.accent_hover}; }}
+QSlider::handle:horizontal:focus {{ background: {p.accent}; border-color: {p.text}; }}
 QSlider::groove:horizontal:disabled {{ background: {p.surface_raised}; }}
 QSlider::sub-page:horizontal:disabled {{ background: {p.text_disabled}; }}
 QSlider::handle:horizontal:disabled {{
@@ -339,7 +363,7 @@ QProgressBar {{
     text-align: center;
 }}
 QProgressBar::chunk {{
-    background: {p.accent};
+    background: {p.success};
     border-radius: 3px;
 }}
 
@@ -405,22 +429,22 @@ QListWidget::item:selected, QListView::item:selected {{
 QScrollBar:vertical {{
     background: transparent;
     width: 10px;
-    margin: 0;
+    margin: 2px 2px 2px 0;
 }}
 QScrollBar::handle:vertical {{
     background: {p.border_strong};
-    border-radius: 5px;
+    border-radius: 4px;
     min-height: 32px;
 }}
 QScrollBar::handle:vertical:hover {{ background: {p.text_subtle}; }}
 QScrollBar:horizontal {{
     background: transparent;
     height: 10px;
-    margin: 0;
+    margin: 0 2px 2px 2px;
 }}
 QScrollBar::handle:horizontal {{
     background: {p.border_strong};
-    border-radius: 5px;
+    border-radius: 4px;
     min-width: 32px;
 }}
 QScrollBar::handle:horizontal:hover {{ background: {p.text_subtle}; }}

@@ -17,7 +17,6 @@ FRAME_MS = 1000.0 / 60.0
 
 #: Reading speeds a broadcaster would recognise, in words per minute.
 WPM_SLOW = 100
-WPM_COMFORTABLE = 160
 WPM_FAST = 220
 WPM_TOO_FAST = 280
 
@@ -115,8 +114,8 @@ def pace_of(
     """
     if target_seconds <= 0 or elapsed_seconds <= 0:
         return Pace.UNKNOWN
-    expected = min(1.0, elapsed_seconds / target_seconds)
-    delta = progress - expected
+    # Not capped at 1.0: a finished script that ran over is late, not on track.
+    delta = progress - elapsed_seconds / target_seconds
     if delta > tolerance:
         return Pace.AHEAD
     if delta < -tolerance:
@@ -154,7 +153,8 @@ def format_duration(seconds: float) -> str:
 def parse_duration(text: str) -> float | None:
     """Parse ``"90"``, ``"1:30"`` or ``"1:02:03"`` into seconds."""
     parts = text.strip().split(":")
-    if not parts or any(not p.strip().isdigit() for p in parts) or len(parts) > 3:
+    # isdecimal, because isdigit also accepts characters int() cannot read, like "²".
+    if len(parts) > 3 or any(not p.strip().isdecimal() or len(p.strip()) > 9 for p in parts):
         return None
     values = [int(p) for p in parts]
     seconds = 0.0

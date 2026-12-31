@@ -8,6 +8,7 @@ from __future__ import annotations
 from PySide6.QtWidgets import QProgressBar, QWidget
 
 from ...core.settings import LIMITS, Settings
+from ...extras import missing_package
 from ...services.audio import AUDIO_AVAILABLE
 from ...theme.tokens import Palette
 from ..widgets.basic import Card, label
@@ -20,9 +21,7 @@ PRIVACY_NOTE = (
     "you switch this off."
 )
 
-UNAVAILABLE_NOTE = (
-    "Voice detection needs two extra packages.\n\nInstall them with:  pip install sounddevice numpy"
-)
+UNAVAILABLE_NOTE = missing_package("Voice detection is", "sounddevice numpy")
 
 
 class AudioPage(Page):
@@ -51,7 +50,7 @@ class AudioPage(Page):
 
         self._toggle = ToggleSwitch()
         self._toggle.toggled.connect(lambda checked: self._set(mic_enabled=checked))
-        card.add_row("Voice detection", self._toggle, expand=False)
+        card.add_switch("Voice detection", self._toggle)
 
         self.threshold = LabeledSlider(
             LIMITS["mic_threshold"],

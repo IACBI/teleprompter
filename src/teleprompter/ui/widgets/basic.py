@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import html
+from collections.abc import Iterator
+from contextlib import contextmanager
+
 from PySide6.QtCore import QSize, Qt
-from PySide6.QtGui import QColor
+from PySide6.QtGui import QFont, QGuiApplication
 from PySide6.QtWidgets import (
-    QGraphicsDropShadowEffect,
     QHBoxLayout,
     QLabel,
     QPushButton,
@@ -45,6 +48,34 @@ def label(
     return widget
 
 
+@contextmanager
+def busy() -> Iterator[None]:
+    """Show the wait cursor while something blocks the window."""
+    QGuiApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+    try:
+        yield
+    finally:
+        QGuiApplication.restoreOverrideCursor()
+
+
+def plain_tooltip(text: str) -> str:
+    """Tooltip markup that shows ``text`` literally.
+
+    Tooltips have no plain text mode, and rendering a script's own words as HTML
+    would let an imported file point Qt at an image on someone else's server.
+    """
+    return f"<qt>{html.escape(text)}</qt>"
+
+
+def use_tabular_figures(widget: QWidget) -> None:
+    """Give every digit the same width, so a running clock does not wobble."""
+    font = widget.font()
+    # Added in Qt 6.7; the older Qt this package still accepts goes without.
+    if hasattr(QFont, "setFeature"):
+        font.setFeature(QFont.Tag("tnum"), 1)
+        widget.setFont(font)
+
+
 class Separator(QWidget):
     """A one-pixel rule."""
 
@@ -71,8 +102,8 @@ class Card(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
 
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(SPACE.lg, SPACE.lg, SPACE.lg, SPACE.lg)
-        outer.setSpacing(SPACE.md)
+        outer.setContentsMargins(SPACE.xl, 20, SPACE.xl, SPACE.xl)
+        outer.setSpacing(SPACE.lg)
 
         if title:
             header = QVBoxLayout()
@@ -83,7 +114,7 @@ class Card(QWidget):
             outer.addLayout(header)
 
         self.body = QVBoxLayout()
-        self.body.setSpacing(SPACE.md)
+        self.body.setSpacing(SPACE.lg)
         outer.addLayout(self.body)
 
     def add(self, widget: QWidget) -> QWidget:
@@ -101,11 +132,16 @@ class Card(QWidget):
         self.body.addWidget(FieldRow(text, widget, hint, expand=expand))
         return widget
 
+    def add_switch(self, text: str, switch: QWidget, hint: str = "") -> QWidget:
+        """Add an on/off setting: description on the left, switch on the right."""
+        self.body.addWidget(SwitchRow(text, switch, hint))
+        return switch
+
 
 class FieldRow(QWidget):
     """A labelled control: caption on the left, control on the right."""
 
-    LABEL_WIDTH = 116
+    LABEL_WIDTH = 148
 
     def __init__(
         self,
@@ -125,7 +161,7 @@ class FieldRow(QWidget):
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(SPACE.md)
 
-        caption = label(text, "muted")
+        caption = label(text, "field")
         caption.setFixedWidth(self.LABEL_WIDTH)
         caption.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         caption.setBuddy(control)
@@ -144,6 +180,51 @@ class FieldRow(QWidget):
 
         if not control.accessibleName():
             control.setAccessibleName(text.rstrip(":"))
+
+
+class SwitchRow(QWidget):
+    """An on/off setting.
+
+    The text gets the full width, so a long description never has to squeeze
+    into the caption column, and clicking it works the switch.
+    """
+
+    def __init__(
+        self, text: str, switch: QWidget, hint: str = "", parent: QWidget | None = None
+    ) -> None:
+        super().__init__(parent)
+        self._switch = switch
+        row = QHBoxLayout(self)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(SPACE.xl)
+
+        words = QVBoxLayout()
+        words.setSpacing(SPACE.xxs)
+        words.addWidget(label(text, "field", wrap=True))
+        if hint:
+            words.addWidget(label(hint, "caption", wrap=True))
+        row.addLayout(words, 1)
+        row.addWidget(switch, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        if not switch.accessibleName():
+            switch.setAccessibleName(text)
+        if hint:
+            switch.setAccessibleDescription(hint)
+
+    def mouseReleaseEvent(self, event) -> None:
+        if (
+            event.button() == Qt.MouseButton.LeftButton
+            and self._switch.isEnabled()
+            and self.rect().contains(event.position().toPoint())
+        ):
+            self._switch.click()
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+    def mousePressEvent(self, event) -> None:
+        # Accepting the press is what makes Qt deliver the release here.
+        event.accept()
 
 
 class IconButton(QPushButton):
@@ -176,22 +257,7 @@ class IconButton(QPushButton):
         tint = color or (
             palette.text_muted if self.property("variant") == "ghost" else palette.text
         )
-        self.setIcon(icons.icon(self._icon_name, tint, self._icon_size))
+        self.setIcon(
+            icons.icon(self._icon_name, tint, self._icon_size, disabled=palette.text_disabled)
+        )
         self.setIconSize(QSize(self._icon_size, self._icon_size))
-
-    def set_icon_name(self, name: str, palette: Palette, color: str | None = None) -> None:
-        self._icon_name = name
-        self.apply_palette(palette, color)
-
-
-def apply_shadow(
-    widget: QWidget, palette: Palette, *, blur: int = 28, y_offset: int = 6, alpha: int = 90
-) -> None:
-    """Attach a soft drop shadow. Qt stylesheets cannot express one."""
-    effect = QGraphicsDropShadowEffect(widget)
-    effect.setBlurRadius(blur)
-    effect.setOffset(0, y_offset)
-    colour = QColor(0, 0, 0) if palette.is_dark else QColor(60, 66, 76)
-    colour.setAlpha(alpha)
-    effect.setColor(colour)
-    widget.setGraphicsEffect(effect)

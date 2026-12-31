@@ -12,6 +12,7 @@ from PySide6.QtCore import QRect, QSize, Qt
 from PySide6.QtGui import (
     QColor,
     QFont,
+    QKeySequence,
     QPainter,
     QSyntaxHighlighter,
     QTextCharFormat,
@@ -20,7 +21,8 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QPlainTextEdit, QWidget
 
-from ...core.script import CHAPTER_RE, PAUSE_RE, find_notes
+from ...core.script import PAUSE_RE, chapter_title, find_notes
+from ...storage.importers import normalize_newlines
 from ...theme.tokens import SPACE, TYPE, Palette
 
 PLACEHOLDER = (
@@ -63,7 +65,7 @@ class TagHighlighter(QSyntaxHighlighter):
         stripped = text.strip()
         if PAUSE_RE.match(stripped):
             self.setFormat(0, _utf16_len(text), self._pause)
-        elif CHAPTER_RE.match(stripped):
+        elif chapter_title(stripped) is not None:
             self.setFormat(0, _utf16_len(text), self._chapter)
         # Advancing one cursor through the line keeps the conversion linear.
         cp_pos = units = 0
@@ -116,6 +118,29 @@ class ScriptEditor(QPlainTextEdit):
         self.setFont(font)
         self._numbers.update()
 
+    # ── Editing ───────────────────────────────────────────────────────────────
+    def replace_text(self, text: str) -> None:
+        """Swap the whole script in one step that Undo can take back."""
+        cursor = QTextCursor(self.document())
+        cursor.select(QTextCursor.SelectionType.Document)
+        cursor.insertText(text)
+        self.moveCursor(QTextCursor.MoveOperation.Start)
+
+    def keyPressEvent(self, event) -> None:
+        if event.matches(QKeySequence.StandardKey.InsertLineSeparator):
+            # Qt would break the line without starting a new one, and every line
+            # number after it would disagree with the parsed script.
+            self.textCursor().insertBlock()
+            self.ensureCursorVisible()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+    def insertFromMimeData(self, source) -> None:
+        if source.hasText():
+            self.textCursor().insertText(normalize_newlines(source.text()))
+            self.ensureCursorVisible()
+
     # ── Reading marker ────────────────────────────────────────────────────────
     def mark_line(self, source_line: int) -> None:
         """Highlight the source line the prompter is currently reading."""
@@ -123,15 +148,6 @@ class ScriptEditor(QPlainTextEdit):
             return
         self._marked_line = source_line
         self._numbers.update()
-
-    def go_to_line(self, source_line: int) -> None:
-        block = self.document().findBlockByNumber(max(0, source_line))
-        if not block.isValid():
-            return
-        cursor = QTextCursor(block)
-        self.setTextCursor(cursor)
-        self.centerCursor()
-        self.setFocus()
 
     # ── Line number gutter ────────────────────────────────────────────────────
     def line_number_width(self) -> int:
@@ -162,9 +178,7 @@ class ScriptEditor(QPlainTextEdit):
             return
 
         painter = QPainter(self._numbers)
-        painter.fillRect(
-            event.rect(), QColor(palette.bg if palette.is_dark else palette.surface_overlay)
-        )
+        painter.fillRect(event.rect(), QColor(palette.bg))
 
         block = self.firstVisibleBlock()
         number = block.blockNumber()
@@ -180,7 +194,7 @@ class ScriptEditor(QPlainTextEdit):
                     marker = QColor(palette.accent)
                     marker.setAlphaF(0.18)
                     painter.fillRect(QRect(0, int(top), self._numbers.width(), height), marker)
-                painter.setPen(QColor(palette.accent if is_marked else palette.text_disabled))
+                painter.setPen(QColor(palette.accent if is_marked else palette.text_subtle))
                 painter.drawText(
                     QRect(0, int(top), width, height),
                     Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,

@@ -16,12 +16,13 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from enum import Enum
+from functools import cached_property
 from typing import NamedTuple
 
 PAUSE_TAG = "[PAUSE]"
 
 PAUSE_RE = re.compile(r"^\[\s*PAUSE\s*\]$", re.IGNORECASE)
-CHAPTER_RE = re.compile(r"^\[\s*CHAPTER\b\s*(.*?)\s*\]$", re.IGNORECASE)
+_CHAPTER_START_RE = re.compile(r"\[\s*CHAPTER\b", re.IGNORECASE)
 
 NOTE_SEPARATOR = "  ·  "
 
@@ -68,7 +69,7 @@ class Script:
     chapters: tuple[Chapter, ...]
     word_count: int
 
-    @property
+    @cached_property
     def is_empty(self) -> bool:
         return not any(b.text for b in self.blocks)
 
@@ -91,6 +92,19 @@ class Script:
 
 
 EMPTY_SCRIPT = Script(raw="", blocks=(), chapters=(), word_count=0)
+
+
+def chapter_title(line: str) -> str | None:
+    """The title inside ``[CHAPTER Title]``, or None if ``line`` is not that tag.
+
+    Only the opening is matched with a pattern. One covering the whole tag has
+    three places to put a run of spaces, and trying them all on a line with no
+    closing bracket takes cubic time.
+    """
+    start = _CHAPTER_START_RE.match(line)
+    if start is None or not line.endswith("]"):
+        return None
+    return line[start.end() : -1].strip()
 
 
 class NoteSpan(NamedTuple):
@@ -166,8 +180,8 @@ def parse_script(text: str) -> Script:
             kind, block_text, words = BlockKind.BLANK, "", 0
         elif PAUSE_RE.match(visible):
             kind, block_text, words = BlockKind.PAUSE, PAUSE_TAG, 0
-        elif (chapter_match := CHAPTER_RE.match(visible)) is not None:
-            title = chapter_match.group(1).strip() or f"Chapter {len(chapters) + 1}"
+        elif (found := chapter_title(visible)) is not None:
+            title = found or f"Chapter {len(chapters) + 1}"
             kind, block_text, words = BlockKind.CHAPTER, title, 0
             chapters.append(Chapter(title=title, block_index=len(blocks)))
         else:

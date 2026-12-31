@@ -17,6 +17,8 @@ from typing import Any
 
 from PySide6.QtCore import QObject, Signal
 
+from ..extras import missing_package
+
 log = logging.getLogger(__name__)
 
 try:
@@ -74,7 +76,7 @@ class HotkeyService(QObject):
         if self._active:
             return True
         if not KEYBOARD_AVAILABLE:
-            self._set_status(False, "Unavailable — install it with:  pip install keyboard")
+            self._set_status(False, missing_package("Global shortcuts are", "keyboard"))
             return False
 
         registered: list[str] = []

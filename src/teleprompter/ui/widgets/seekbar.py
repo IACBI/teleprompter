@@ -6,14 +6,18 @@ shape of the script is visible at a glance and any point in it is one click away
 
 from __future__ import annotations
 
-from PySide6.QtCore import QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QPainter
+from PySide6.QtCore import QPointF, QRectF, Qt, Signal
+from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
-from ...theme.tokens import Palette
+from ...theme.tokens import MOTION, Palette
+from ..motion import Tween
 
 TRACK_HEIGHT = 6
 HOVER_HEIGHT = 10
+#: Room either side of the track for the playhead and the focus ring.
+MARK_WIDTH = 3
+INSET = 8
 
 
 class SeekBar(QWidget):
@@ -26,12 +30,14 @@ class SeekBar(QWidget):
         self._palette: Palette | None = None
         self._progress = 0.0
         self._hover = False
+        self._shown = Tween(self, lambda _v: self.update(), MOTION.base)
+        self._swell = Tween(self, lambda _v: self.update(), MOTION.fast)
         self._hover_fraction = 0.0
         self._marks: tuple[float, ...] = ()
 
         self.setMouseTracking(True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setFixedHeight(HOVER_HEIGHT + 8)
+        self.setFixedHeight(24)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setAccessibleName("Script progress")
@@ -45,17 +51,25 @@ class SeekBar(QWidget):
         value = max(0.0, min(1.0, value))
         if abs(value - self._progress) < 0.0005:
             return
+        # Playback reports a few times a second. On a short script each report is
+        # several pixels, so anything visible as a step is glided over instead.
+        visible_step = abs(value - self._progress) * self.width() > 1.0
+        if int(value * 100) != int(self._progress * 100):
+            self.setAccessibleDescription(f"{int(value * 100)} per cent through the script")
         self._progress = value
-        self.setAccessibleDescription(f"{int(value * 100)} per cent through the script")
-        self.update()
+        if self.isVisible() and (visible_step or self._shown.state() == Tween.State.Running):
+            self._shown.to(value)
+        else:
+            self._shown.jump(value)
 
     def set_chapter_marks(self, fractions: tuple[float, ...]) -> None:
-        self._marks = fractions
-        self.update()
+        if fractions != self._marks:
+            self._marks = fractions
+            self.update()
 
     # ── Interaction ───────────────────────────────────────────────────────────
     def _fraction_at(self, x: float) -> float:
-        return max(0.0, min(1.0, x / max(1, self.width())))
+        return max(0.0, min(1.0, (x - INSET) / max(1, self.width() - 2 * INSET)))
 
     def mousePressEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
@@ -73,13 +87,25 @@ class SeekBar(QWidget):
 
     def enterEvent(self, event) -> None:
         self._hover = True
-        self.update()
+        self._sync_swell()
         super().enterEvent(event)
 
     def leaveEvent(self, event) -> None:
         self._hover = False
-        self.update()
+        self._sync_swell()
         super().leaveEvent(event)
+
+    def focusInEvent(self, event) -> None:
+        super().focusInEvent(event)
+        self._sync_swell()
+
+    def focusOutEvent(self, event) -> None:
+        super().focusOutEvent(event)
+        self._sync_swell()
+
+    def _sync_swell(self) -> None:
+        self._swell.to(1.0 if self._hover or self.hasFocus() else 0.0)
+        self.update()
 
     def keyPressEvent(self, event) -> None:
         step = 0.05 if event.modifiers() & Qt.KeyboardModifier.ShiftModifier else 0.01
@@ -105,32 +131,41 @@ class SeekBar(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
 
-        height = HOVER_HEIGHT if (self._hover or self.hasFocus()) else TRACK_HEIGHT
-        top = (self.height() - height) / 2
+        swell = self._swell.value
+        height = TRACK_HEIGHT + (HOVER_HEIGHT - TRACK_HEIGHT) * swell
+        middle = self.height() / 2
+        top = middle - height / 2
         radius = height / 2
-        width = self.width()
+        width = self.width() - 2 * INSET
+        played = width * self._shown.value
 
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(palette.border))
-        painter.drawRoundedRect(QRectF(0, top, width, height), radius, radius)
+        painter.setBrush(QColor(palette.border_strong if swell > 0.5 else palette.border))
+        painter.drawRoundedRect(QRectF(INSET, top, width, height), radius, radius)
 
-        if self._progress > 0:
+        if played > 0:
             painter.setBrush(QColor(palette.accent))
-            painter.drawRoundedRect(
-                QRectF(0, top, max(height, width * self._progress), height), radius, radius
-            )
+            painter.drawRoundedRect(QRectF(INSET, top, max(height, played), height), radius, radius)
 
-        tick = QColor(palette.text_subtle)
-        tick.setAlpha(150)
-        painter.setBrush(tick)
+        # Notches cut through the bar, so they show on both halves of it.
+        painter.setBrush(QColor(palette.surface))
+        last = 0.0
         for fraction in self._marks:
             x = width * fraction
-            painter.drawRoundedRect(QRectF(x - 1, top, 2, height), 1, 1)
+            if x - last >= MARK_WIDTH:  # closer than that and it is one notch anyway
+                painter.drawRect(
+                    QRectF(INSET + x - MARK_WIDTH / 2, top - 1, MARK_WIDTH, height + 2)
+                )
+                last = x
 
         if self._hover:
             marker = QColor(palette.text)
-            marker.setAlpha(120)
+            marker.setAlphaF(0.55 * swell)
             painter.setBrush(marker)
-            painter.drawRoundedRect(
-                QRectF(width * self._hover_fraction - 1, top - 2, 2, height + 4), 1, 1
-            )
+            x = INSET + width * self._hover_fraction
+            painter.drawRoundedRect(QRectF(x - 1, top - 3, 2, height + 6), 1, 1)
+
+        head = 6.0 + 1.5 * swell
+        painter.setBrush(QColor(palette.accent))
+        painter.setPen(QPen(QColor(palette.text if self.hasFocus() else palette.surface), 2.0))
+        painter.drawEllipse(QPointF(INSET + played, middle), head, head)
