@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 
 import pytest
 
@@ -162,3 +163,108 @@ def test_rehearsal_average_wpm():
 
 def test_rehearsal_average_wpm_without_duration():
     assert RehearsalRun(finished_at="", duration_seconds=0, word_count=10).average_wpm == 0
+
+
+def test_an_infinite_number_in_the_history_does_not_stop_the_app_loading(state_path):
+    payload = AppData(last_text="still here").to_dict()
+    payload["rehearsals"] = [{"finished_at": "x", "duration_seconds": 60, "word_count": 0}]
+    text = json.dumps(payload).replace('"word_count": 0', '"word_count": 1e999')
+    state_path.write_text(text, encoding="utf-8")
+
+    result = load(state_path)
+    assert result.ok
+    assert result.data.last_text == "still here"
+    assert result.data.rehearsals == []
+
+
+@pytest.mark.parametrize(
+    "content", ["[" * 200_000, "[]", "null", '"text"'], ids=["deep", "list", "null", "string"]
+)
+def test_valid_json_of_the_wrong_shape_counts_as_damage(state_path, content):
+    state_path.write_text(content, encoding="utf-8")
+    assert load(state_path).problem is LoadProblem.CORRUPT
+
+
+def test_a_damaged_file_survives_the_saves_that_follow(state_path):
+    damaged = '{"version": 2, "last_text": "the only copy'
+    state_path.write_text(damaged, encoding="utf-8")
+
+    data = load(state_path).data
+    save(data, state_path)
+    save(data, state_path)
+
+    kept = state_path.with_suffix(state_path.suffix + ".damaged")
+    assert kept.read_text(encoding="utf-8") == damaged
+
+
+def _script(text: str) -> AppData:
+    data = AppData()
+    data.last_text = text
+    return data
+
+
+def _stored(path) -> str:
+    return json.loads(path.read_text(encoding="utf-8"))["last_text"]
+
+
+def test_a_damaged_file_never_replaces_the_good_backup(state_path):
+    save(_script("first"), state_path)
+    save(_script("second"), state_path)
+    state_path.write_text("{broken", encoding="utf-8")
+
+    recovered = load(state_path)
+    assert recovered.problem is LoadProblem.RECOVERED_FROM_BACKUP
+    save(recovered.data, state_path)
+
+    assert state_path.with_suffix(".json.damaged").read_text(encoding="utf-8") == "{broken"
+    assert _stored(state_path.with_suffix(".json.bak")) == "first"
+    assert _stored(state_path) == "first"
+
+
+def test_a_locked_file_is_reported_and_survives_the_next_save(state_path, monkeypatch):
+    save(_script("precious"), state_path)
+
+    def refuse(_path):
+        raise PermissionError("in use")
+
+    with monkeypatch.context() as patch:
+        patch.setattr("teleprompter.storage.store._read_json", refuse)
+        result = load(state_path)
+    assert result.problem is LoadProblem.UNREADABLE
+
+    save(result.data, state_path)
+    save(result.data, state_path)
+    assert _stored(state_path.with_suffix(".json.damaged")) == "precious"
+
+
+def test_a_save_that_fails_at_the_last_step_leaves_the_old_file(state_path, monkeypatch):
+    save(_script("old"), state_path)
+    replace = os.replace
+
+    def refuse_the_state_file(source, target):
+        if os.fspath(target) == os.fspath(state_path):
+            raise PermissionError("in use")
+        replace(source, target)
+
+    monkeypatch.setattr("teleprompter.storage.store.os.replace", refuse_the_state_file)
+    with pytest.raises(PermissionError):
+        save(_script("new"), state_path)
+    assert _stored(state_path) == "old"
+    assert [p.name for p in state_path.parent.glob("*.tmp")] == []
+
+
+def test_half_a_surrogate_pair_can_be_saved(state_path):
+    save(_script("ok \ud83d"), state_path)
+    assert load(state_path).data.last_text == "ok \ud83d"
+
+
+def test_rehearsals_with_impossible_durations_are_dropped():
+    runs = [{"duration_seconds": value, "word_count": 5} for value in (float("nan"), 60.0)]
+    assert len(AppData.from_dict({"rehearsals": runs}).rehearsals) == 1
+
+
+def test_old_data_is_only_looked_for_next_to_the_real_state_file(state_path, monkeypatch):
+    monkeypatch.setattr(
+        "teleprompter.storage.store.import_legacy", lambda: pytest.fail("looked for it")
+    )
+    assert load(state_path).problem is LoadProblem.MISSING

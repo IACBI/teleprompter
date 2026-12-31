@@ -11,12 +11,15 @@ changing text alignment only shifts a line's origin and never triggers a re-wrap
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from bisect import bisect_right
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 
 from .script import BlockKind, Script
 
 Measure = Callable[[str], int]
+#: One (words, x offsets, width) tuple per wrapped line.
+WrappedLines = list[tuple[list[str], list[int], int]]
 
 #: Hard ceiling on how many pieces one unbreakable word may be split into.
 #: Protects the layout pass from a pathological multi-megabyte "word".
@@ -59,10 +62,6 @@ class LayoutLine:
     #: x offset of each word measured from the start of the line.
     word_offsets: tuple[int, ...] = ()
 
-    @property
-    def is_drawable(self) -> bool:
-        return bool(self.text)
-
 
 @dataclass(frozen=True)
 class Layout:
@@ -87,6 +86,12 @@ class Layout:
         candidates = [v for k, v in self.block_to_line.items() if k <= block_index]
         return max(candidates) if candidates else 0
 
+    def block_span(self, block_index: int) -> tuple[int, int]:
+        """First line of a block and how many lines it takes, at least one."""
+        first = self.line_for_block(block_index)
+        end = self.block_to_line.get(block_index + 1, len(self.lines))
+        return first, max(1, end - first)
+
 
 EMPTY_LAYOUT = Layout()
 
@@ -106,8 +111,10 @@ def break_long_word(word: str, max_width: int, measure: Measure) -> list[str]:
     start = 0
     while start < len(word):
         if len(pieces) >= MAX_WORD_PIECES:
-            # Safety valve: keep the text intact rather than splitting forever.
-            pieces.append(word[start:])
+            # Stop measuring, but not splitting: one piece holding the rest would
+            # be a line millions of pixels wide, and drawing it exhausts memory.
+            size = min(map(len, pieces))
+            pieces.extend(word[at : at + size] for at in range(start, len(word), size))
             break
 
         available = len(word) - start
@@ -180,13 +187,66 @@ def wrap_words(
     return lines
 
 
+def chapter_at(chapter_lines: Sequence[tuple[int, str]], line_index: int) -> int:
+    """Index of the chapter ``line_index`` belongs to, or -1 before the first."""
+    return bisect_right(chapter_lines, line_index, key=lambda chapter: chapter[0]) - 1
+
+
+def corresponding_block(old: Script, new: Script, block_index: int) -> int:
+    """Where block ``block_index`` of ``old`` ended up in ``new``.
+
+    An edit leaves everything before it and everything after it untouched, so
+    whatever the two scripts share at either end is matched up directly.
+    """
+    if old is new:
+        return block_index
+    before = [(block.kind, block.text) for block in old.blocks]
+    after = [(block.kind, block.text) for block in new.blocks]
+    shared = min(len(before), len(after))
+    head = 0
+    while head < shared and before[head] == after[head]:
+        head += 1
+    if block_index < head:
+        return block_index
+    tail = 0
+    while tail < shared - head and before[-1 - tail] == after[-1 - tail]:
+        tail += 1
+    if block_index >= len(before) - tail:
+        return block_index + len(after) - len(before)
+    return max(0, min(block_index, len(after) - tail - 1))
+
+
+def carry_position(
+    position: float, old: Layout, new: Layout, old_script: Script, new_script: Script
+) -> float:
+    """Translate a reading position, in lines, from one layout to another.
+
+    The reader stays the same fraction of the way through the same paragraph,
+    however the text around it was edited or re-wrapped.
+    """
+    if not old.lines or not new.lines:
+        return 0.0
+    line = min(int(position), len(old.lines) - 1)
+    block = old.lines[line].block_index
+    start, count = old.block_span(block)
+    through = min(1.0, (position - start) / count)
+    start, count = new.block_span(corresponding_block(old_script, new_script, block))
+    return start + through * count
+
+
 def build_layout(
     script: Script,
     max_width: int,
     measure: Measure,
     space_width: int,
+    wrapped_before: dict[str, WrappedLines] | None = None,
 ) -> Layout:
-    """Wrap a whole script into renderable lines."""
+    """Wrap a whole script into renderable lines.
+
+    ``wrapped_before`` remembers how each paragraph was wrapped, so that after an
+    edit only the changed ones are measured again. It is updated in place and is
+    valid for one width and one font.
+    """
     if not script.blocks:
         return EMPTY_LAYOUT
 
@@ -198,6 +258,7 @@ def build_layout(
     pause_lines: set[int] = set()
     notes_by_line: dict[int, str] = {}
     chapter_lines: list[tuple[int, str]] = []
+    fresh: dict[str, WrappedLines] = {}
 
     for block_index, block in enumerate(script.blocks):
         block_to_line[block_index] = len(lines)
@@ -213,7 +274,9 @@ def build_layout(
         else:
             if block.kind is BlockKind.CHAPTER:
                 chapter_lines.append((len(lines), block.text))
-            wrapped = wrap_words(block.text.split(), max_width, cached, space_width)
+            known = None if wrapped_before is None else wrapped_before.get(block.text)
+            wrapped = known or wrap_words(block.text.split(), max_width, cached, space_width)
+            fresh[block.text] = wrapped
             if not wrapped:
                 lines.append(LayoutLine("", BlockKind.BLANK, block_index, 0))
             for words, offsets, width in wrapped:
@@ -227,6 +290,10 @@ def build_layout(
                         word_offsets=tuple(offsets),
                     )
                 )
+
+    if wrapped_before is not None:
+        wrapped_before.clear()
+        wrapped_before.update(fresh)
 
     return Layout(
         lines=tuple(lines),

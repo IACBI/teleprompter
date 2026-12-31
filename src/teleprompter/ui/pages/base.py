@@ -24,7 +24,6 @@ class Page(QWidget):
 
     TITLE = ""
     ICON = "info"
-    SUBTITLE = ""
 
     def __init__(
         self, state: AppState, playback: PlaybackController, parent: QWidget | None = None
@@ -50,8 +49,21 @@ class Page(QWidget):
         self.content.setContentsMargins(SPACE.xl, SPACE.xl, SPACE.xl, SPACE.xl)
         self.content.setSpacing(SPACE.lg)
         self._scroll.setWidget(holder)
+        bar = self._scroll.verticalScrollBar()
+        bar.rangeChanged.connect(self._balance_margins)
 
         self.setAccessibleName(self.TITLE or type(self).__name__)
+
+    def _balance_margins(self, _low: int, high: int) -> None:
+        """Let the scroll bar eat into the margin, not into the cards.
+
+        Otherwise cards are a different width on pages that scroll, and their
+        edge stops lining up with the transport bar.
+        """
+        margins = self.content.contentsMargins()
+        bar = self._scroll.verticalScrollBar().sizeHint().width() if high > 0 else 0
+        margins.setRight(SPACE.xl - bar)
+        self.content.setContentsMargins(margins)
 
     def finish(self) -> None:
         """Called once after a subclass has added its cards."""

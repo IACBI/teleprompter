@@ -18,14 +18,11 @@ from PySide6.QtGui import (
     QIcon,
     QLinearGradient,
     QPainter,
-    QPainterPath,
     QPen,
     QPixmap,
     QPolygon,
 )
 from PySide6.QtSvg import QSvgRenderer
-
-GRID = 24.0
 
 #: name → (path data, fill?) on a 24×24 grid.
 _PATHS: dict[str, tuple[str, bool]] = {
@@ -33,7 +30,7 @@ _PATHS: dict[str, tuple[str, bool]] = {
     "play": ("M8 5.2 L19 12 L8 18.8 Z", True),
     "pause": ("M8.5 5.5 h2.6 v13 h-2.6 Z M12.9 5.5 h2.6 v13 h-2.6 Z", True),
     "stop": ("M6.5 6.5 h11 v11 h-11 Z", True),
-    "rewind": ("M6 5.5 v13 M19 5.8 L9.5 12 L19 18.2 Z", True),
+    "restart": ("M4.2 5 v5 h5 M5.3 14.5 a7.5 7.5 0 1 0 1.8 -7.8 L4.2 10", False),
     "skip-back": ("M5.5 6 v12 M18.5 6.4 L10 12 L18.5 17.6 Z", True),
     "skip-forward": ("M18.5 6 v12 M5.5 6.4 L14 12 L5.5 17.6 Z", True),
     "plus": ("M12 5.5 V18.5 M5.5 12 H18.5", False),
@@ -70,11 +67,7 @@ _PATHS: dict[str, tuple[str, bool]] = {
     "redo": ("M15 8 L19.5 12 L15 16 M19.5 12 h-9.5 a5.5 5.5 0 0 0 0 11 h3", False),
     "download": ("M12 3.5 v11 M8 10.5 L12 14.5 L16 10.5 M4.5 17 v3.5 h15 V17", False),
     "upload": ("M12 14.5 v-11 M8 7.5 L12 3.5 L16 7.5 M4.5 17 v3.5 h15 V17", False),
-    "fullscreen": ("M4 9.5 V4.5 h5 M15 4.5 h5 v5 M20 14.5 v5 h-5 M9 19.5 H4 v-5", False),
-    "notes": ("M5 4.5 h14 v10 l-5 5 h-9 Z M19 14.5 h-5 v5 M8.5 9 h7 M8.5 12.5 h4", False),
     "chapter": ("M7 3.5 h10 v17 L12 16 L7 20.5 Z", False),
-    "chevron-left": ("M15 5.5 L8 12 L15 18.5", False),
-    "chevron-right": ("M9 5.5 L16 12 L9 18.5", False),
     "chevron-down": ("M5.5 9 L12 16 L18.5 9", False),
     "close": ("M6 6 L18 18 M18 6 L6 18", False),
     "check": ("M5 12.5 L10 17.5 L19 6.5", False),
@@ -85,9 +78,6 @@ _PATHS: dict[str, tuple[str, bool]] = {
         False,
     ),
     "success": ("M12 3.5 a8.5 8.5 0 1 0 0 17 a8.5 8.5 0 0 0 0 -17 M8 12.2 L11 15.2 L16 9.2", False),
-    "mirror": ("M12 3 v18 M8.5 7.5 L4 12 l4.5 4.5 Z M15.5 7.5 L20 12 l-4.5 4.5 Z", False),
-    "monitor-multi": ("M2.5 5 h13 v9 h-13 Z M18 8 h3.5 v9 h-11 v-3 M6.5 18 h5 M9 14 v4", False),
-    "search": ("M10.5 4 a6.5 6.5 0 1 0 0 13 a6.5 6.5 0 0 0 0 -13 M15.2 15.2 L20.5 20.5", False),
 }
 
 _SVG_TEMPLATE = (
@@ -105,7 +95,9 @@ def svg_markup(name: str, color: str, size: int = 24, stroke_width: float = 1.7)
         size=size,
         path=path,
         fill=color if filled else "none",
-        stroke=color if not filled else "none",
+        # Filled shapes are stroked as well: a bare line such as the bar in
+        # "skip-back" has no area to fill and would otherwise not be drawn.
+        stroke=color,
         width=stroke_width,
     )
 
@@ -131,16 +123,26 @@ def icon_pixmap(
     return _render(name, color, size, stroke_width, int(ratio * 100))
 
 
-def icon(name: str, color: str, size: int = 18, *, stroke_width: float = 1.7) -> QIcon:
-    """A :class:`QIcon` for ``name`` tinted with ``color``."""
+def icon(
+    name: str,
+    color: str,
+    size: int = 18,
+    *,
+    stroke_width: float = 1.7,
+    disabled: str | None = None,
+) -> QIcon:
+    """A :class:`QIcon` for ``name`` tinted with ``color``.
+
+    ``disabled`` tints the greyed-out state; without it Qt derives one, which
+    comes out nearly invisible on the dark themes.
+    """
     result = QIcon()
     for ratio in (1.0, 2.0, 3.0):
         result.addPixmap(icon_pixmap(name, color, size, stroke_width=stroke_width, ratio=ratio))
+        if disabled is not None:
+            faded = icon_pixmap(name, disabled, size, stroke_width=stroke_width, ratio=ratio)
+            result.addPixmap(faded, QIcon.Mode.Disabled)
     return result
-
-
-def available_icons() -> tuple[str, ...]:
-    return tuple(sorted(_PATHS))
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -221,13 +223,6 @@ def app_icon(accent: str = "#ffb020") -> QIcon:
         painter.end()
         result.addPixmap(pixmap)
     return result
-
-
-def rounded_path(rect: QRectF, radius: float) -> QPainterPath:
-    """Shared helper for the overlay's rounded chrome."""
-    path = QPainterPath()
-    path.addRoundedRect(rect, radius, radius)
-    return path
 
 
 def icon_size(size: int) -> QSize:

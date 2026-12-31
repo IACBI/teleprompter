@@ -8,11 +8,12 @@ console to print a traceback to.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import sys
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QFontDatabase, QGuiApplication
+from PySide6.QtCore import QLockFile, Qt
+from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QApplication
 
 from . import APP_ID, APP_NAME, ORG_NAME, __version__
@@ -20,11 +21,14 @@ from .core.settings import Settings
 from .resources import icons
 from .services import logging_setup
 from .state import AppState, PlaybackController
-from .storage import store
+from .storage import paths, store
 from .storage.store import LoadProblem
 from .theme import build_stylesheet, ensure_glyphs, palette_for
-from .theme.tokens import MONO_FONT_CANDIDATES, UI_FONT_CANDIDATES, Palette
+from .theme.fonts import first_available_font
+from .theme.tokens import MONO_FONT_CANDIDATES, MOTION, UI_FONT_CANDIDATES, Palette
 from .ui.main_window import MainWindow
+from .ui.motion import crossfade
+from .ui.widgets.dialogs import tell
 
 log = logging.getLogger(__name__)
 
@@ -54,14 +58,6 @@ def _set_windows_app_id() -> None:
         log.debug("Could not set the Windows application id", exc_info=True)
 
 
-def _first_available_font(candidates: tuple[str, ...], fallback: str) -> str:
-    installed = set(QFontDatabase.families())
-    for name in candidates:
-        if name in installed:
-            return name
-    return fallback
-
-
 def _system_prefers_dark() -> bool:
     hints = QGuiApplication.styleHints()
     scheme = getattr(hints, "colorScheme", None)
@@ -83,7 +79,7 @@ def apply_theme(app: QApplication, settings: Settings, ui_font: str, mono_font: 
 
 
 def _arrange_windows(panel: MainWindow) -> None:
-    """Place the panel and the prompter side by side on first run."""
+    """Place the panel and the prompter side by side."""
     screen = QGuiApplication.primaryScreen()
     if screen is None:
         return
@@ -109,15 +105,40 @@ def _report_load_problem(window: MainWindow, result: store.LoadResult) -> None:
             "Your settings file was damaged, so the previous good copy was restored.",
             "warning",
         )
+    elif result.problem is LoadProblem.UNREADABLE:
+        window.toast(
+            "Your saved settings and scripts could not be opened, so the app started "
+            "empty. Close the program that is using the file and start again. If you "
+            "keep working instead, the file is kept as state.json.damaged.",
+            "error",
+        )
+        log.error("State load failed: %s", result.detail)
     elif result.problem is LoadProblem.CORRUPT:
         window.toast(
-            "Your saved settings and scripts could not be read and have been reset. "
-            "The details are in the log file.",
+            "Your saved settings and scripts could not be read, so the app started "
+            "empty. The damaged file was kept in the settings folder.",
             "error",
         )
         log.error("State load failed: %s", result.detail)
     elif result.detail == "migrated from 1.x":
         window.toast("Your scripts were carried over from the previous version.", "success")
+
+
+def _claim_single_instance() -> QLockFile | None:
+    """Take the lock that keeps a second copy from starting, or None if it is held.
+
+    Each copy writes its whole state to the same file, so the one saving last
+    would silently undo the other's work.
+    """
+    lock = QLockFile(str(paths.config_dir() / "running.lock"))
+    # Only a dead process makes the lock stale, never its age.
+    lock.setStaleLockTime(0)
+    with contextlib.suppress(OSError):
+        paths.ensure_dir(paths.config_dir())
+    if not lock.tryLock(100) and lock.error() == QLockFile.LockError.LockFailedError:
+        return None
+    # Any other failure, such as a read-only folder, is no reason not to start.
+    return lock
 
 
 def main() -> int:
@@ -136,12 +157,18 @@ def main() -> int:
     app.setApplicationVersion(__version__)
     app.setStyle("Fusion")
 
+    lock = _claim_single_instance()
+    if lock is None:
+        log.info("Another copy is already running")
+        tell(None, APP_NAME, "TelePrompter is already open.\n\nLook for it on the taskbar.")
+        return 0
+
     result = store.load()
-    state = AppState(result.data)
+    state = AppState(result.data, saved=result.detail != "migrated from 1.x")
     playback = PlaybackController(state)
 
-    ui_font = _first_available_font(UI_FONT_CANDIDATES, app.font().family())
-    mono_font = _first_available_font(MONO_FONT_CANDIDATES, "monospace")
+    ui_font = first_available_font(UI_FONT_CANDIDATES, app.font().family())
+    mono_font = first_available_font(MONO_FONT_CANDIDATES, "monospace")
 
     icon = icons.app_icon()
     app.setWindowIcon(icon)
@@ -150,36 +177,43 @@ def main() -> int:
     for target in (window, window.prompter, window.notes):
         target.setWindowIcon(icon)
 
-    def refresh_theme(settings: Settings = state.settings) -> None:
-        palette = apply_theme(app, settings, ui_font, mono_font)
-        window.apply_palette(palette, ui_font, mono_font)
+    shown: Palette | None = None
+
+    def refresh_theme(*_args) -> None:
+        """Restyle everything, but only when the resolved palette really changed."""
+        nonlocal shown
+        wanted = resolve_palette(state.settings)
+        if wanted is shown:
+            return
+        shown = wanted
+
+        def restyle() -> None:
+            apply_theme(app, state.settings, ui_font, mono_font)
+            window.apply_palette(wanted, ui_font, mono_font)
+
+        crossfade(window, restyle, MOTION.slow)
 
     refresh_theme()
-    state.settingsChanged.connect(
-        lambda settings: refresh_theme(settings) if _theme_changed(settings) else None
-    )
+    state.settingsChanged.connect(refresh_theme)
+    hints = QGuiApplication.styleHints()
+    if hasattr(hints, "colorSchemeChanged"):
+        # "Match system" keeps following the desktop while the app is open.
+        hints.colorSchemeChanged.connect(refresh_theme)
 
     _arrange_windows(window)
     window.show()
-    window.prompter.show()
+    window.restore_prompter()
 
+    # The release build waits for this line to know that start-up succeeded. The
+    # welcome below blocks until it is answered, so it has to come first.
+    log.info("Ready")
     _report_load_problem(window, result)
     window.maybe_show_welcome()
 
     app.aboutToQuit.connect(window.shutdown)
-    return app.exec()
-
-
-_last_ui_theme: str | None = None
-
-
-def _theme_changed(settings: Settings) -> bool:
-    """Only rebuild the stylesheet when the interface theme actually moved."""
-    global _last_ui_theme
-    if settings.ui_theme == _last_ui_theme:
-        return False
-    _last_ui_theme = settings.ui_theme
-    return True
+    code = app.exec()
+    lock.unlock()
+    return code
 
 
 if __name__ == "__main__":

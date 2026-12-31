@@ -118,8 +118,11 @@ def test_jumping_to_the_next_chapter_moves_the_prompter(window):
 
 
 def test_the_seek_bar_gets_a_tick_per_chapter(window):
-    window.transport._refresh_marks()
-    assert len(window.transport.seek._marks) == 2
+    window.prompter._rebuild_layout()
+    layout = window.prompter._layout
+    expected = [line / len(layout) for line, _title in layout.chapter_lines]
+    assert len(expected) == 2
+    assert window.transport.seek._marks == pytest.approx(expected)
 
 
 # ── Notes ─────────────────────────────────────────────────────────────────────
@@ -153,7 +156,8 @@ def test_every_page_survives_being_shown(window):
 
 # ── Accessibility ─────────────────────────────────────────────────────────────
 def test_navigation_buttons_carry_accessible_names(window):
-    for button in window._nav_buttons:
+    assert len(window.nav.buttons) == len(window.pages)
+    for button in window.nav.buttons:
         assert button.accessibleName()
         assert button.toolTip()
 

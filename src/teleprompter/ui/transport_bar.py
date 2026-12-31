@@ -7,8 +7,8 @@ and reachable from every page.
 
 from __future__ import annotations
 
-from PySide6.QtCore import Signal
-from PySide6.QtWidgets import QHBoxLayout, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from ..core import timing
 from ..core.settings import LIMITS, Settings
@@ -18,9 +18,9 @@ from ..resources import icons
 from ..state import AppState, PlaybackController
 from ..theme.stylesheet import repolish
 from ..theme.tokens import MIN_HIT_TARGET, SPACE, Palette
-from .widgets.basic import IconButton, Separator, label, set_variant
+from .widgets.basic import IconButton, label, set_variant, use_tabular_figures
 from .widgets.controls import LabeledSlider
-from .widgets.feedback import BAND_TEXT, PaceBadge, StatChip
+from .widgets.feedback import BAND_TEXT, PaceBadge, Readout
 from .widgets.seekbar import SeekBar
 
 _STATE_LOOK: dict[PlayState, tuple[str, str]] = {
@@ -28,7 +28,7 @@ _STATE_LOOK: dict[PlayState, tuple[str, str]] = {
     PlayState.PAUSED: ("Resume", "play"),
     PlayState.PLAYING: ("Pause", "pause"),
     PlayState.COUNTDOWN: ("Cancel", "stop"),
-    PlayState.FINISHED: ("Play again", "rewind"),
+    PlayState.FINISHED: ("Play again", "restart"),
 }
 
 
@@ -46,17 +46,14 @@ class TransportBar(QWidget):
         self._playback = playback
         self._palette: Palette | None = None
         self._syncing = False
+        self.setObjectName("TransportBar")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
 
         column = QVBoxLayout(self)
-        column.setContentsMargins(SPACE.xl, SPACE.md, SPACE.xl, SPACE.md)
+        column.setContentsMargins(SPACE.xl, SPACE.md, SPACE.xl, SPACE.lg)
         column.setSpacing(SPACE.sm)
 
-        column.addWidget(Separator())
-        column.addSpacing(SPACE.xxs)
-
-        self.seek = SeekBar()
-        self.seek.seeked.connect(playback.seek_fraction)
-        column.addWidget(self.seek)
+        column.addLayout(self._build_timeline())
 
         column.addLayout(self._build_controls())
 
@@ -69,19 +66,45 @@ class TransportBar(QWidget):
         playback.paceChanged.connect(self._on_pace)
         playback.countdownChanged.connect(self._on_countdown)
         state.settingsChanged.connect(self.sync)
-        state.scriptChanged.connect(lambda _s: self._refresh_marks())
+        state.scriptChanged.connect(lambda _s: self._refresh_chapters())
+        playback.chapterMarksChanged.connect(self.seek.set_chapter_marks)
 
         self._on_state(playback.state)
         self.sync(state.settings)
 
     # ── Construction ──────────────────────────────────────────────────────────
+    def _build_timeline(self) -> QHBoxLayout:
+        """Elapsed time, the scrubber, and time remaining, on one line."""
+        row = QHBoxLayout()
+        row.setSpacing(SPACE.sm)
+
+        self.elapsed = self._clock("Elapsed time", Qt.AlignmentFlag.AlignLeft)
+        self.remaining = self._clock("Time remaining", Qt.AlignmentFlag.AlignRight)
+        self.seek = SeekBar()
+        self.seek.seeked.connect(self._playback.seek_fraction)
+
+        row.addWidget(self.elapsed)
+        row.addWidget(self.seek, 1)
+        row.addWidget(self.remaining)
+        return row
+
+    @staticmethod
+    def _clock(name: str, align: Qt.AlignmentFlag) -> QLabel:
+        clock = label("0:00", "value")
+        clock.setAccessibleName(name)
+        clock.setToolTip(name)
+        clock.setAlignment(align | Qt.AlignmentFlag.AlignVCenter)
+        clock.setMinimumWidth(44)
+        use_tabular_figures(clock)
+        return clock
+
     def _build_controls(self) -> QHBoxLayout:
         row = QHBoxLayout()
-        row.setSpacing(SPACE.md)
+        row.setSpacing(SPACE.sm)
 
         self._icon_buttons: dict[str, IconButton] = {}
 
-        self.reset_button = IconButton("rewind", "Back to the start  (R)")
+        self.reset_button = IconButton("restart", "Back to the start  (R)")
         self.reset_button.clicked.connect(self._playback.reset)
         row.addWidget(self.reset_button)
         self._icon_buttons["reset"] = self.reset_button
@@ -93,7 +116,7 @@ class TransportBar(QWidget):
 
         self.play_button = QPushButton("Play")
         self.play_button.setMinimumHeight(MIN_HIT_TARGET + 6)
-        self.play_button.setMinimumWidth(132)
+        self.play_button.setFixedWidth(136)
         self.play_button.setAccessibleName("Play or pause")
         self.play_button.setToolTip("Play or pause  (Space)")
         self.play_button.clicked.connect(self._playback.toggle)
@@ -105,25 +128,23 @@ class TransportBar(QWidget):
         row.addWidget(self.next_button)
         self._icon_buttons["next"] = self.next_button
 
-        row.addSpacing(SPACE.md)
+        row.addSpacing(SPACE.sm)
 
-        self.speed = LabeledSlider(LIMITS["speed"], suffix="×", decimals=1)
+        self.speed = LabeledSlider(LIMITS["speed"], suffix="×", decimals=1, value_width=40)
         self.speed.setAccessibleName("Scroll speed")
-        self.speed.setToolTip("Scroll speed — the up and down arrow keys change it too")
-        self.speed.setMaximumWidth(220)
+        self.speed.setToolTip("Scroll speed. The up and down arrow keys change it too.")
+        self.speed.setMaximumWidth(320)
         self.speed.valueChanged.connect(self._on_speed)
         row.addWidget(label("Speed", "muted"))
-        row.addWidget(self.speed, 1)
+        row.addWidget(self.speed, 4)
 
-        row.addSpacing(SPACE.md)
+        row.addStretch(1)
 
-        self.elapsed_chip = StatChip("Elapsed", "0:00")
-        self.remaining_chip = StatChip("Remaining", "—")
-        self.wpm_chip = StatChip("WPM", "—")
-        for chip in (self.elapsed_chip, self.remaining_chip, self.wpm_chip):
-            row.addWidget(chip)
+        self.wpm = Readout("Words per minute", "8888", "wpm")
+        row.addWidget(self.wpm)
 
         self.pace = PaceBadge()
+        row.addSpacing(SPACE.sm)
         row.addWidget(self.pace)
 
         return row
@@ -136,16 +157,20 @@ class TransportBar(QWidget):
         self.seek.apply_palette(palette)
         self.pace.apply_palette(palette)
         self._on_state(self._playback.state)
+        self._on_wpm(self._playback.current_wpm())
 
     # ── Reactions ─────────────────────────────────────────────────────────────
     def _on_state(self, state: PlayState) -> None:
         text, icon_name = _STATE_LOOK.get(state, _STATE_LOOK[PlayState.IDLE])
         self.play_button.setText(text)
         self.play_button.setAccessibleName(text)
+        playing = state is PlayState.PLAYING
         if self._palette is not None:
-            self.play_button.setIcon(icons.icon(icon_name, self._palette.on_accent, 18))
+            # The same colour as the label beside it.
+            colour = self._palette.accent if playing else self._palette.on_accent
+            self.play_button.setIcon(icons.icon(icon_name, colour, 18))
             self.play_button.setIconSize(icons.icon_size(18))
-        variant = "primary" if state is not PlayState.PLAYING else "accentSoft"
+        variant = "accentSoft" if playing else "primary"
         if self.play_button.property("variant") != variant:
             self.play_button.setProperty("variant", variant)
             repolish(self.play_button)
@@ -156,14 +181,20 @@ class TransportBar(QWidget):
 
     def _on_remaining(self, seconds: float) -> None:
         total = self._playback.transport.metrics.total_px
-        self.remaining_chip.set_value(timing.format_duration(seconds) if total else "—")
+        self._set_clock(self.remaining, f"−{timing.format_duration(seconds)}" if total else "—")
 
     def _on_elapsed(self, seconds: float) -> None:
-        self.elapsed_chip.set_value(timing.format_duration(seconds))
+        self._set_clock(self.elapsed, timing.format_duration(seconds))
+
+    @staticmethod
+    def _set_clock(clock: QLabel, text: str) -> None:
+        if clock.text() != text:
+            clock.setText(text)
+            clock.setAccessibleDescription(text)
 
     def _on_wpm(self, wpm: int) -> None:
         if wpm <= 0:
-            self.wpm_chip.set_value("—")
+            self.wpm.set_value("—")
             return
         band = timing.reading_band(wpm)
         colour = None
@@ -174,8 +205,8 @@ class TransportBar(QWidget):
                 timing.ReadingBand.FAST: self._palette.warning,
                 timing.ReadingBand.TOO_FAST: self._palette.danger,
             }[band]
-        self.wpm_chip.set_value(str(wpm), colour)
-        self.wpm_chip.setToolTip(f"{wpm} words per minute — {BAND_TEXT[band]}")
+        self.wpm.set_value(str(wpm), colour)
+        self.wpm.setToolTip(f"{wpm} words per minute — {BAND_TEXT[band]}")
 
     def _on_pace(self, pace: Pace) -> None:
         self.pace.set_pace(pace)
@@ -185,15 +216,10 @@ class TransportBar(QWidget):
         if not self._syncing:
             self._state.update_settings(speed=value)
 
-    def _refresh_marks(self) -> None:
-        script = self._state.script
-        blocks = len(script.blocks)
-        if blocks <= 0 or not script.chapters:
-            self.seek.set_chapter_marks(())
-            return
-        self.seek.set_chapter_marks(
-            tuple(chapter.block_index / blocks for chapter in script.chapters)
-        )
+    def _refresh_chapters(self) -> None:
+        has_chapters = bool(self._state.script.chapters)
+        self.prev_button.setEnabled(has_chapters)
+        self.next_button.setEnabled(has_chapters)
 
     def sync(self, settings: Settings) -> None:
         self._syncing = True
@@ -202,7 +228,4 @@ class TransportBar(QWidget):
         finally:
             self._syncing = False
         self.pace.setVisible(settings.target_duration > 0)
-        has_chapters = bool(self._state.script.chapters)
-        self.prev_button.setEnabled(has_chapters)
-        self.next_button.setEnabled(has_chapters)
-        self._refresh_marks()
+        self._refresh_chapters()

@@ -62,8 +62,8 @@ def ensure_glyphs(palette: Palette) -> dict[str, str]:
         )
         target = directory / f"{name}-{palette.name}.svg"
         try:
-            if not target.exists() or target.read_text(encoding="utf-8") != markup:
-                target.write_text(markup, encoding="utf-8")
+            if not target.exists() or target.read_bytes() != markup.encode("utf-8"):
+                target.write_bytes(markup.encode("utf-8"))
         except OSError:
             log.warning("Could not write glyph %s", target, exc_info=True)
             continue

@@ -8,7 +8,7 @@ widget carries a hard-coded hex value, which is what lets the whole application
 
 from .assets import ensure_glyphs
 from .stylesheet import build_stylesheet
-from .tokens import DARK, LIGHT, MOTION, RADIUS, SPACE, TYPE, Palette, palette_for
+from .tokens import DARK, LIGHT, MOTION, RADIUS, SPACE, THEMES, TYPE, Palette, palette_for
 
 __all__ = [
     "DARK",
@@ -16,6 +16,7 @@ __all__ = [
     "MOTION",
     "RADIUS",
     "SPACE",
+    "THEMES",
     "TYPE",
     "Palette",
     "build_stylesheet",

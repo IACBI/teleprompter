@@ -31,8 +31,8 @@ STEPS: tuple[tuple[str, str, str], ...] = (
     (
         "chapter",
         "Mark it up as you go",
-        "[PAUSE] stops the scroll · [CHAPTER Title] builds a navigable outline · "
-        "[[a note like this]] stays private to you.",
+        "[PAUSE] stops the scroll. [CHAPTER Title] adds a place to jump to. "
+        "[[A note like this]] is only ever shown to you.",
     ),
     (
         "display",
@@ -74,15 +74,11 @@ class WelcomeDialog(QDialog):
         column.setContentsMargins(SPACE.xl, SPACE.xl, SPACE.xl, SPACE.lg)
         column.setSpacing(SPACE.lg)
 
-        heading = label("Welcome to TelePrompter", "heading")
-        column.addWidget(heading)
-        column.addWidget(
-            label(
-                "Three things worth knowing before you start.",
-                "muted",
-                wrap=True,
-            )
-        )
+        header = QVBoxLayout()
+        header.setSpacing(SPACE.xs)
+        header.addWidget(label("Welcome to TelePrompter", "heading"))
+        header.addWidget(label("Three things worth knowing before you start.", "muted"))
+        column.addLayout(header)
         column.addWidget(Separator())
 
         for icon_name, title, body in STEPS:
@@ -118,8 +114,9 @@ class WelcomeDialog(QDialog):
 
         glyph = QLabel()
         glyph.setPixmap(icons.icon_pixmap(icon_name, palette.accent, 22))
-        glyph.setFixedSize(22, 22)
-        glyph.setStyleSheet(f"background: {palette.accent_soft}; border-radius: {RADIUS.sm}px;")
+        glyph.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        glyph.setFixedSize(40, 40)
+        glyph.setStyleSheet(f"background: {palette.accent_soft}; border-radius: {RADIUS.md}px;")
         layout.addWidget(glyph, 0, Qt.AlignmentFlag.AlignTop)
 
         text = QVBoxLayout()

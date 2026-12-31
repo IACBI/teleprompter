@@ -12,9 +12,14 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
+from ..extras import missing_package
+
 #: Roughly a 4-million-word script — far past any real use, small enough that a
 #: mis-clicked video file cannot exhaust memory.
 MAX_TEXT_BYTES = 25 * 1024 * 1024
+#: Every line becomes several objects, so a small file made of nothing but line
+#: breaks costs far more memory than its size suggests.
+MAX_LINES = 200_000
 MAX_PDF_PAGES = 2000
 #: Checked on the file itself, before any page is decoded. Looser than the text
 #: limit because PDFs carry fonts and images that never reach the script.
@@ -81,8 +86,20 @@ def looks_binary(sample: bytes) -> bool:
 
 
 def normalize_newlines(text: str) -> str:
-    """Collapse CRLF/CR to LF so wrapping and line indices stay consistent."""
-    return text.replace("\r\n", "\n").replace("\r", "\n")
+    """Turn every kind of line break into LF.
+
+    The Unicode separators matter as much as CRLF: the editor shows one of them
+    as a line break but does not count it as a new line.
+    """
+    for separator in ("\r\n", "\r", "\u2028", "\u2029"):
+        text = text.replace(separator, "\n")
+    return text
+
+
+def _too_many_lines(text: str) -> ImportResult | None:
+    if text.count("\n") < MAX_LINES:
+        return None
+    return ImportResult(error=f"This file has more than {MAX_LINES:,} lines, the import limit.")
 
 
 def decode_bytes(raw: bytes) -> tuple[str, str] | None:
@@ -93,6 +110,9 @@ def decode_bytes(raw: bytes) -> tuple[str, str] | None:
                 return raw.decode(encoding), encoding
             except (UnicodeDecodeError, LookupError):
                 break
+    if looks_binary(raw[:_BINARY_SNIFF_BYTES]):
+        # The mark at the start promised text, but what follows is not.
+        return None
     for encoding in ENCODINGS:
         try:
             return raw.decode(encoding), encoding
@@ -151,9 +171,7 @@ def pdf_available() -> bool:
 def read_pdf(path: Path, reader: PdfReader | None = None) -> ImportResult:
     """Extract text from a PDF, or explain why it could not be read."""
     if reader is None and not pdf_available():
-        return ImportResult(
-            error="Reading PDF files needs PyMuPDF.\n\nInstall it with:  pip install PyMuPDF"
-        )
+        return ImportResult(error=missing_package("PDF import is", "PyMuPDF"))
     try:
         size = path.stat().st_size
     except OSError as exc:
@@ -177,7 +195,7 @@ def read_pdf(path: Path, reader: PdfReader | None = None) -> ImportResult:
             error="No selectable text was found in this PDF.\n"
             "Scanned documents need OCR before they can be imported."
         )
-    return ImportResult(text=text, encoding="pdf")
+    return _too_many_lines(text) or ImportResult(text=text, encoding="pdf")
 
 
 def read_script_file(
@@ -194,6 +212,9 @@ def read_script_file(
 
     try:
         size = target.stat().st_size
+        if not target.is_file():
+            # A pipe or device reports no size and may never stop sending.
+            return ImportResult(error="This is not a regular file.")
     except OSError as exc:
         return ImportResult(error=f"This file could not be opened.\n\n{exc}")
 
@@ -204,9 +225,15 @@ def read_script_file(
         )
 
     try:
-        raw = target.read_bytes()
+        with target.open("rb") as file:
+            # One byte over the limit is enough to notice a file that grew.
+            raw = file.read(max_bytes + 1)
     except OSError as exc:
         return ImportResult(error=f"This file could not be read.\n\n{exc}")
+    if len(raw) > max_bytes:
+        return ImportResult(
+            error=f"This file is larger than the {human_size(max_bytes)} import limit."
+        )
 
     if not has_text_bom(raw) and looks_binary(raw[:_BINARY_SNIFF_BYTES]):
         return ImportResult(
@@ -220,7 +247,9 @@ def read_script_file(
             "Re-save it as UTF-8 and try again."
         )
 
-    text, encoding = decoded
+    text, encoding = normalize_newlines(decoded[0]), decoded[1]
+    if (refused := _too_many_lines(text)) is not None:
+        return refused
     warning = None
     if encoding not in _UNAMBIGUOUS_ENCODINGS:
         # Every byte sequence is valid in a legacy 8-bit codepage, so a
@@ -229,4 +258,4 @@ def read_script_file(
             f"This file is not valid UTF-8; it was read as {encoding}. "
             "Some characters may be wrong — re-save it as UTF-8 for an exact result."
         )
-    return ImportResult(text=normalize_newlines(text), encoding=encoding, warning=warning)
+    return ImportResult(text=text, encoding=encoding, warning=warning)

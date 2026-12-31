@@ -211,3 +211,49 @@ def test_elapsed_time_only_accumulates_while_playing():
     run(transport, 1.0, 2.0)
     assert transport.elapsed_seconds == elapsed
     assert elapsed == pytest.approx(1.0, rel=0.05)
+
+
+def test_a_stalled_frame_cannot_jump_over_a_pause_marker():
+    """At this speed one clamped frame crosses several lines at once."""
+    transport = make_transport(line_height=10, pauses=frozenset({2}))
+    transport.start(0)
+    result = transport.tick(MAX_DT_MS, 20.0)
+    assert result.paused_at_marker
+    assert transport.state is PlayState.PAUSED
+    assert transport.scroll_y == 20.0
+
+
+def test_playback_continues_past_the_marker_it_stopped_at():
+    transport = make_transport(line_height=10, pauses=frozenset({2}))
+    transport.start(0)
+    transport.tick(MAX_DT_MS, 20.0)
+    transport.start(0)
+    transport.tick(MAX_DT_MS, 20.0)
+    assert transport.state is PlayState.PLAYING
+    assert transport.scroll_y > 20.0
+
+
+def test_a_new_position_is_kept_inside_the_script():
+    transport = Transport()
+    transport.scroll_y = 500.0
+    transport.set_metrics(100.0, 10, frozenset())
+    assert transport.scroll_y == 100.0
+    transport.set_metrics(0.0, 10, frozenset())
+    assert transport.scroll_y == 0.0
+
+
+def test_a_long_stall_counts_as_time_but_not_as_distance():
+    transport = Transport()
+    transport.set_metrics(100_000.0, 10, frozenset())
+    transport.start()
+    transport.tick(2000.0, 1.0)
+    assert transport.elapsed_seconds == pytest.approx(2.0)
+    assert transport.scroll_y < 10
+
+
+def test_playing_again_starts_from_the_first_line():
+    transport = Transport()
+    transport.set_metrics(100.0, 10, frozenset({1}))
+    transport.seek_to(100.0)
+    transport.start()
+    assert transport.focus_line == 0

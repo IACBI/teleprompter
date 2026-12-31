@@ -8,6 +8,7 @@ that file is.
 
 from __future__ import annotations
 
+import html
 import logging
 import logging.handlers
 import sys
@@ -118,9 +119,9 @@ def _show_crash_dialog(details: str) -> None:
         box.setWindowTitle("TelePrompter — Unexpected Error")
         box.setText("Something went wrong.\n\nYour script is still in the editor.")
         location = f"\n\nA full report was written to:\n{_log_path}" if _log_path else ""
-        box.setInformativeText(
-            f"{details.strip().splitlines()[-1] if details.strip() else ''}{location}"
-        )
+        summary = f"{details.strip().splitlines()[-1] if details.strip() else ''}{location}"
+        # This label has no plain text mode, and an error can quote a file's name.
+        box.setInformativeText(f"<qt>{html.escape(summary).replace(chr(10), '<br>')}</qt>")
         box.setDetailedText(details)
         box.setStandardButtons(QMessageBox.StandardButton.Close)
         box.exec()

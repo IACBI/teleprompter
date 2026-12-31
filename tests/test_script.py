@@ -8,6 +8,7 @@ import pytest
 
 from teleprompter.core.script import (
     BlockKind,
+    chapter_title,
     count_words,
     extract_notes,
     find_notes,
@@ -158,3 +159,26 @@ def test_repeated_openers_scan_in_linear_time():
     start = time.perf_counter()
     extract_notes("[[" * 100_000)
     assert time.perf_counter() - start < 2.0
+
+
+def test_an_unclosed_chapter_tag_costs_no_time():
+    started = time.perf_counter()
+    script = parse_script("[CHAPTER" + " " * 200_000 + "x")
+    assert time.perf_counter() - started < 1.0
+    assert not script.chapters
+
+
+@pytest.mark.parametrize(
+    ("line", "title"),
+    [
+        ("[CHAPTER One]", "One"),
+        ("[ chapter   Two words  ]", "Two words"),
+        ("[CHAPTER]", ""),
+        ("[CHAPTER [draft] intro]", "[draft] intro"),
+        ("[CHAPTERS]", None),
+        ("[CHAPTER One", None),
+        ("see [CHAPTER One]", None),
+    ],
+)
+def test_chapter_tags(line, title):
+    assert chapter_title(line) == title

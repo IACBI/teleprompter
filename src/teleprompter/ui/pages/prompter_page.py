@@ -7,11 +7,11 @@ display bolted to the camera, and it needs to get there in one click.
 from __future__ import annotations
 
 from PySide6.QtGui import QGuiApplication, QScreen
-from PySide6.QtWidgets import QComboBox, QHBoxLayout, QPushButton, QSpinBox, QWidget
+from PySide6.QtWidgets import QComboBox, QHBoxLayout, QPushButton, QWidget
 
 from ...core.settings import LIMITS, SPEED_MODES, Settings
 from ...theme.tokens import SPACE, Palette
-from ..widgets.basic import Card, IconButton, set_variant
+from ..widgets.basic import Card, set_variant
 from ..widgets.controls import LabeledSlider, SegmentedControl, ToggleSwitch
 from .base import Page
 
@@ -28,14 +28,15 @@ class PrompterPage(Page):
         self._notes = notes
         self._toggles: dict[str, ToggleSwitch] = {}
         self._segments: list[SegmentedControl] = []
-        self._icon_buttons: list[IconButton] = []
 
         self.content.addWidget(self._window_card())
         self.content.addWidget(self._start_card())
         self.finish()
 
-        QGuiApplication.instance().screenAdded.connect(lambda _s: self._refresh_screens())
-        QGuiApplication.instance().screenRemoved.connect(lambda _s: self._refresh_screens())
+        self._refresh_screens()
+        # Bound methods, which Qt disconnects when this page goes away.
+        QGuiApplication.instance().screenAdded.connect(self._refresh_screens)
+        QGuiApplication.instance().screenRemoved.connect(self._refresh_screens)
 
         self.sync(state.settings)
 
@@ -52,11 +53,8 @@ class PrompterPage(Page):
         self.fullscreen = ToggleSwitch()
         self.fullscreen.toggled.connect(self._on_fullscreen)
         self._toggles["prompter_fullscreen"] = self.fullscreen
-        card.add_row(
-            "Full screen",
-            self.fullscreen,
-            "Press F11 on the prompter window to leave full screen.",
-            expand=False,
+        card.add_switch(
+            "Full screen", self.fullscreen, "F11 switches this on and off from either window."
         )
 
         row = QHBoxLayout()
@@ -78,20 +76,17 @@ class PrompterPage(Page):
             if variant:
                 set_variant(button, variant)
             row.addWidget(button)
+        row.addStretch(1)
         card.add_layout(row)
         return card
 
     def _start_card(self) -> Card:
         card = Card("Starting and stopping", "How the scroll behaves when you press play.")
 
-        self.countdown = QSpinBox()
-        self.countdown.setRange(
-            int(LIMITS["countdown_secs"].minimum), int(LIMITS["countdown_secs"].maximum)
+        self.countdown = LabeledSlider(
+            LIMITS["countdown_secs"], decimals=0, formatter=lambda v: f"{v:.0f} s" if v else "None"
         )
-        self.countdown.setSuffix(" s")
-        self.countdown.setSpecialValueText("None")
-        self.countdown.setAccessibleName("Countdown before playback")
-        self.countdown.valueChanged.connect(lambda v: self._set(countdown_secs=v))
+        self.countdown.valueChanged.connect(lambda v: self._set(countdown_secs=int(v)))
         card.add_row(
             "Countdown", self.countdown, "A moment to draw breath before the script starts moving."
         )
@@ -114,7 +109,7 @@ class PrompterPage(Page):
         return card
 
     # ── Screens ───────────────────────────────────────────────────────────────
-    def _refresh_screens(self) -> None:
+    def _refresh_screens(self, _screen: QScreen | None = None) -> None:
         screens = QGuiApplication.screens()
         with self.guard():
             self.screen_box.clear()
@@ -179,13 +174,13 @@ class PrompterPage(Page):
             toggle.apply_palette(palette)
         for segment in self._segments:
             segment.apply_palette(palette)
-        for button in self._icon_buttons:
-            button.apply_palette(palette)
 
     def sync(self, settings: Settings) -> None:
-        self._refresh_screens()
         with self.guard():
-            self.countdown.setValue(settings.countdown_secs)
+            wanted = self.screen_box.findData(settings.prompter_screen)
+            if wanted >= 0:
+                self.screen_box.setCurrentIndex(wanted)
+            self.countdown.set_value(settings.countdown_secs)
             self.speed_mode.set_current_index(SPEED_MODES.index(settings.speed_mode), animate=False)
             self.ramp.set_value(settings.ramp_tau)
             self.fullscreen.setChecked(settings.prompter_fullscreen)

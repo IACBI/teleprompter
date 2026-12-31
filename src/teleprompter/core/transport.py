@@ -20,6 +20,9 @@ from .timing import FRAME_MS, ramp
 #: script forward.
 MIN_DT_MS = 1.0
 MAX_DT_MS = 100.0
+#: The time taken is counted more generously. A busy moment is still part of the
+#: read; an hour with the lid closed is not.
+MAX_COUNTED_MS = 10_000.0
 
 
 class PlayState(Enum):
@@ -102,18 +105,29 @@ class Transport:
         return self.metrics.total_px > 0 and self.scroll_y >= self.metrics.total_px
 
     # ── Configuration ─────────────────────────────────────────────────────────
-    def set_metrics(self, total_px: float, line_height: int, pause_lines: frozenset[int]) -> None:
-        """Update layout facts, preserving the reader's place proportionally."""
+    def set_metrics(
+        self,
+        total_px: float,
+        line_height: int,
+        pause_lines: frozenset[int],
+        position: float | None = None,
+    ) -> None:
+        """Update layout facts and keep the reader's place.
+
+        ``position`` is where that place is in the new layout. Without it the old
+        position is scaled, which is only right if the text itself is unchanged.
+        """
         old = self.metrics
         self.metrics = Metrics(
             total_px=max(0.0, total_px),
             line_height=max(1, line_height),
             pause_lines=pause_lines,
         )
-        # A font or width change re-flows the script; keep the same relative
-        # position so the presenter doesn't lose their place mid-read.
-        if old.total_px > 0 and total_px > 0 and self.scroll_y > 0:
-            self.scroll_y = min(total_px, self.scroll_y * (total_px / old.total_px))
+        if position is not None:
+            self.scroll_y = position
+        elif old.total_px > 0:
+            self.scroll_y *= self.metrics.total_px / old.total_px
+        self.scroll_y = min(max(0.0, self.scroll_y), self.metrics.total_px)
         self._focus_line = self._line_at(self.scroll_y)
 
     # ── Commands ──────────────────────────────────────────────────────────────
@@ -124,6 +138,7 @@ class Transport:
         if self.at_end:
             self.scroll_y = 0.0
             self.elapsed_seconds = 0.0
+            self._focus_line = 0
         if countdown_secs > 0:
             self.state = PlayState.COUNTDOWN
             self.countdown_remaining = float(countdown_secs)
@@ -185,16 +200,17 @@ class Transport:
         (voice-activated scrolling passes 0.0 during silence). ``ramp_tau`` of
         zero disables easing and applies the speed instantly.
         """
+        counted_s = min(MAX_COUNTED_MS, max(MIN_DT_MS, dt_ms)) / 1000.0
         dt_ms = min(MAX_DT_MS, max(MIN_DT_MS, dt_ms))
         dt_s = dt_ms / 1000.0
 
         if self.state is PlayState.COUNTDOWN:
-            return self._tick_countdown(dt_s)
+            return self._tick_countdown(counted_s)
 
         if self.state is not PlayState.PLAYING:
             return TickResult()
 
-        self.elapsed_seconds += dt_s
+        self.elapsed_seconds += counted_s
 
         desired = max(0.0, target_speed) * max(0.0, min(1.0, gate))
         self.velocity = ramp(self.velocity, desired, dt_s, ramp_tau)
@@ -209,9 +225,17 @@ class Transport:
 
         line = self._line_at(self.scroll_y)
         if line != self._focus_line:
-            self._focus_line = line
             focus_changed = True
-            if line in self.metrics.pause_lines:
+            # A stalled frame can cross several lines at once, so look at all of
+            # them: a pause marker must stop the script even if it was jumped.
+            marker = next(
+                (n for n in range(self._focus_line + 1, line + 1) if n in self.metrics.pause_lines),
+                None,
+            )
+            if marker is not None:
+                line = marker
+            self._focus_line = line
+            if marker is not None:
                 # Land exactly on the marker so resuming reads from its top.
                 self.scroll_y = float(line * self.metrics.line_height)
                 self.state = PlayState.PAUSED

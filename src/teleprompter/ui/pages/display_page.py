@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from PySide6.QtGui import QFont
-from PySide6.QtWidgets import QComboBox, QFontComboBox, QWidget
+from PySide6.QtWidgets import QFontComboBox, QWidget
 
 from ...core.settings import ALIGNMENTS, LIMITS, PROMPTER_THEMES, Settings
 from ...theme.tokens import Palette
@@ -14,7 +14,16 @@ from ..widgets.controls import (
     SegmentedControl,
     ToggleSwitch,
 )
+from ..widgets.pickers import PresetPicker
 from .base import Page
+
+
+def _matching_preset(settings: Settings) -> str | None:
+    """The preset in use, or None once its colours have been changed by hand."""
+    preset = PROMPTER_THEMES.get(settings.theme)
+    if preset and all(getattr(settings, name) == value for name, value in preset.items()):
+        return settings.theme
+    return None
 
 
 class DisplayPage(Page):
@@ -38,7 +47,9 @@ class DisplayPage(Page):
 
     # ── Cards ─────────────────────────────────────────────────────────────────
     def _typography_card(self) -> Card:
-        card = Card("Typography", "Bigger and looser is easier to read at distance.")
+        card = Card(
+            "Typography", "Larger type and looser lines are easier to read from a distance."
+        )
 
         self.font_box = QFontComboBox()
         self.font_box.setEditable(False)
@@ -66,12 +77,12 @@ class DisplayPage(Page):
         return card
 
     def _appearance_card(self) -> Card:
-        card = Card("Appearance", "Presets set all three at once; adjust from there.")
+        card = Card("Colours", "Pick a preset, then adjust it if you need to.")
 
-        self.theme_box = QComboBox()
-        self.theme_box.addItems(list(PROMPTER_THEMES))
-        self.theme_box.currentTextChanged.connect(self._on_theme)
-        card.add_row("Preset", self.theme_box)
+        self.presets = PresetPicker()
+        self.presets.setAccessibleName("Colour preset")
+        self.presets.picked.connect(self.state.apply_prompter_theme)
+        card.add(self.presets)
 
         self.text_color = ColorSwatchButton("Text colour")
         self.text_color.colorPicked.connect(lambda value: self._set(text_color=value))
@@ -106,7 +117,7 @@ class DisplayPage(Page):
             (
                 "word_highlight",
                 "Highlight current word",
-                "Sweeps a warm tint across the line as it is read.",
+                "A tint moves along the line as you read it.",
             ),
             (
                 "mirror_x",
@@ -118,7 +129,11 @@ class DisplayPage(Page):
                 "Mirror vertically",
                 "For rigs that reflect the screen off an overhead mirror.",
             ),
-            ("show_hud", "Show chapter and progress readout", ""),
+            (
+                "show_hud",
+                "Show chapter and progress",
+                "A small readout in the top corner of the prompter.",
+            ),
             (
                 "touch_controls",
                 "Show large on-screen buttons",
@@ -128,7 +143,7 @@ class DisplayPage(Page):
             toggle = ToggleSwitch()
             toggle.toggled.connect(lambda checked, name=key: self._set(**{name: checked}))
             self._toggles[key] = toggle
-            card.add_row(title, toggle, hint, expand=False)
+            card.add_switch(title, toggle, hint)
 
         return card
 
@@ -137,16 +152,12 @@ class DisplayPage(Page):
         if not self.syncing:
             self.state.update_settings(**changes)
 
-    def _on_theme(self, name: str) -> None:
-        if self.syncing:
-            return
-        self.state.apply_prompter_theme(name)
-
     def on_palette(self, palette: Palette, ui_font: str, mono_font: str) -> None:
         for toggle in self._toggles.values():
             toggle.apply_palette(palette)
         for segment in self._segments:
             segment.apply_palette(palette)
+        self.presets.apply_palette(palette)
         self.text_color.apply_palette(palette)
         self.bg_color.apply_palette(palette)
 
@@ -158,8 +169,7 @@ class DisplayPage(Page):
             self.alignment.set_current_index(ALIGNMENTS.index(settings.alignment), animate=False)
             self.margins.set_value(settings.margin_ratio)
 
-            index = self.theme_box.findText(settings.theme)
-            self.theme_box.setCurrentIndex(index if index >= 0 else 0)
+            self.presets.set_current(_matching_preset(settings))
             self.text_color.set_color(settings.text_color)
             self.bg_color.set_color(settings.bg_color)
             self.opacity.set_value(settings.bg_opacity)
