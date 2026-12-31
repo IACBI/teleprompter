@@ -13,4 +13,4 @@ def missing_package(feature: str, packages: str) -> str:
             f"{feature} not included in the Windows download.\n\n"
             "Installing TelePrompter with Python adds it; the README explains how."
         )
-    return f"{feature} not installed.\n\nInstall it with:  pip install {packages}"
+    return f"{feature} not installed.\n\nInstall with:  pip install {packages}"

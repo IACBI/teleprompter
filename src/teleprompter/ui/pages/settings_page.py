@@ -136,14 +136,7 @@ class SettingsPage(Page):
         config_button.clicked.connect(self._open_config)
         row.addWidget(config_button)
 
-        reset_button = QPushButton("Reset all settings")
-        reset_button.setAccessibleName("Reset all settings")
-        reset_button.setToolTip("Scripts and saved slots are kept")
-        reset_button.clicked.connect(self._reset)
-        set_variant(reset_button, "danger")
         row.addStretch(1)
-        row.addWidget(reset_button)
-
         card.add_layout(row)
 
         location = logging_setup.log_file()
@@ -156,6 +149,23 @@ class SettingsPage(Page):
                 wrap=True,
             )
         )
+
+        reset_button = QPushButton("Reset all settings")
+        reset_button.setAccessibleName("Reset all settings")
+        reset_button.setToolTip("Scripts and saved slots are kept")
+        reset_button.clicked.connect(self._reset)
+        set_variant(reset_button, "danger")
+
+        reset_row = QHBoxLayout()
+        reset_row.setSpacing(SPACE.md)
+        reset_row.addWidget(
+            label(
+                "Put every preference back to its default. Scripts are kept.", "muted", wrap=True
+            ),
+            1,
+        )
+        reset_row.addWidget(reset_button)
+        card.add_layout(reset_row)
         return card
 
     def _about_card(self) -> Card:
