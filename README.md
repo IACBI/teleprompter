@@ -13,9 +13,9 @@
 
 |  |  |
 |---|---|
-| ![Script editor with syntax-highlighted tags and a chapter outline](assets/1.png) | ![The prompter mid-read, with the current word highlighted](assets/2.png) |
-| ![Display settings: typography, colour and reading aids](assets/3.png) | ![Timing page with target duration and rehearsal history](assets/4.png) |
-| ![The Paper Light prompter theme](assets/5.png) | ![The control panel in its light theme](assets/6.png) |
+| ![Script editor with highlighted tags and the chapter list](assets/1.png) | ![The prompter mid-read, with the current word highlighted](assets/2.png) |
+| ![Display settings: typography and colour presets](assets/3.png) | ![Timing page with a target duration and rehearsal history, in the Midnight theme](assets/4.png) |
+| ![The prompter with the Paper Light preset](assets/5.png) | ![Choosing an interface theme, shown in Daylight](assets/6.png) |
 
 ---
 
@@ -44,14 +44,14 @@ check. Everything stays on your machine.
 | Area | What you get |
 |---|---|
 | **Display** | Translucent, always-on-top window · adjustable opacity · send to any connected screen · full screen · horizontal and vertical mirroring for beam-splitter glass |
-| **Reading** | Distance fade around a focus band · per-word highlight that sweeps as you read · adjustable focus line · six colour presets, or your own colours |
+| **Reading** | Lines fade with distance from the focus band · a highlight that moves from word to word as you read · margin arrows at eye level · adjustable focus line · eight colour presets, or your own colours |
 | **Scrolling** | Real-time pacing · eased speed changes · countdown before playback · optional voice detection that pauses the script when you stop speaking |
 | **Script tags** | `[PAUSE]` stops the scroll · `[CHAPTER Title]` starts a chapter · `[[note]]` appears only in the presenter notes window |
-| **Navigation** | Chapter outline beside the editor · progress bar with chapter marks, click to seek · previous and next chapter |
+| **Navigation** | Chapter list beside the editor that follows the read · progress bar with chapter marks, click to seek · previous and next chapter |
 | **Timing** | Target duration and the words per minute it requires · live ahead, on track or behind badge · per-chapter rehearsal history |
 | **Editor** | Line numbers · tag highlighting · the line being read is marked as it scrolls |
-| **Files** | Import `.txt` (up to 25 MB) and `.pdf` (up to 100 MB and 2,000 pages) · export a printable PDF · named script slots · autosave |
-| **Interface** | Dark, light or system theme · controls have accessible names for screen readers |
+| **Files** | Import `.txt` (up to 25 MB) and `.pdf` (up to 100 MB and 2,000 pages), 200,000 lines at most · export a printable PDF · named script slots · autosave |
+| **Interface** | Seven themes, or follow the system · every theme meets WCAG AA contrast · reduced motion · controls have accessible names for screen readers |
 | **Safety** | Atomic saves with one backup copy · rotating log file · a crash dialog that points you to the log |
 
 ### Requirements
@@ -72,7 +72,9 @@ Optional extras add features:
 
 **Windows, no Python needed:** download `TelePrompter.exe` from the
 [latest release](https://github.com/IACBI/teleprompter/releases/latest). The
-release also includes a wheel and a source archive.
+release also includes a wheel and a source archive. PDF import, voice detection
+and global shortcuts rely on optional packages that the executable does not
+contain; for those, install with Python as below.
 
 From a clone of the repository:
 
@@ -118,7 +120,10 @@ shortcut is listed in [keyboard shortcuts](docs/keyboard.md).
 
 Everything is set in the application; there is no configuration file to edit by
 hand. Settings, saved scripts and rehearsal history are stored in `state.json`.
-The previous version is kept beside it as `state.json.bak`.
+The previous version is kept beside it as `state.json.bak`. If the file is ever
+damaged, it is set aside as `state.json.damaged` instead of being overwritten.
+Only one copy of TelePrompter runs at a time, because two would overwrite each
+other's work.
 
 | Platform | `state.json` | Logs |
 |---|---|---|
@@ -184,14 +189,14 @@ sizin bilgisayarınızda kalır.
 | Alan | Neler var |
 |---|---|
 | **Gösterim** | Saydam, her zaman üstte pencere · ayarlanabilir opaklık · bağlı herhangi bir ekrana gönderme · tam ekran · beam-splitter cam için yatay ve dikey ayna |
-| **Okuma** | Odak bandı çevresinde uzaklığa bağlı solma · okudukça ilerleyen kelime vurgusu · ayarlanabilir odak çizgisi · altı renk ön ayarı veya kendi renkleriniz |
+| **Okuma** | Odak bandından uzaklaştıkça solan satırlar · okudukça kelimeden kelimeye geçen vurgu · göz hizasını gösteren kenar okları · ayarlanabilir odak çizgisi · sekiz renk ön ayarı veya kendi renkleriniz |
 | **Kaydırma** | Gerçek zamanlı tempo · yumuşak hız geçişi · oynatmadan önce geri sayım · isteğe bağlı ses algılama: konuşmayı bıraktığınızda metni duraklatır |
 | **Script etiketleri** | `[PAUSE]` kaydırmayı durdurur · `[CHAPTER Başlık]` yeni bölüm başlatır · `[[not]]` yalnızca sunucu notları penceresinde görünür |
-| **Gezinme** | Editörün yanında bölüm listesi · bölüm işaretli ve tıklanabilir ilerleme çubuğu · önceki ve sonraki bölüm |
+| **Gezinme** | Editörün yanında, okudukça ilerleyen bölüm listesi · bölüm işaretli ve tıklanabilir ilerleme çubuğu · önceki ve sonraki bölüm |
 | **Zamanlama** | Hedef süre ve bunun için gereken dakikadaki kelime sayısı · anlık önde, hedefte veya geride göstergesi · bölüm bazında prova geçmişi |
 | **Editör** | Satır numaraları · etiket renklendirme · okunan satır kaydırma sırasında işaretlenir |
-| **Dosyalar** | `.txt` (en fazla 25 MB) ve `.pdf` (en fazla 100 MB ve 2.000 sayfa) içe aktarma · yazdırılabilir PDF dışa aktarma · adlandırılmış script yuvaları · otomatik kayıt |
-| **Arayüz** | Koyu, açık veya sistem teması · denetimler ekran okuyucular için adlandırılmış |
+| **Dosyalar** | `.txt` (en fazla 25 MB) ve `.pdf` (en fazla 100 MB ve 2.000 sayfa) içe aktarma, en çok 200.000 satır · yazdırılabilir PDF dışa aktarma · adlandırılmış script yuvaları · otomatik kayıt |
+| **Arayüz** | Yedi tema veya sistem teması · her temada WCAG AA kontrastı · azaltılmış hareket · denetimler ekran okuyucular için adlandırılmış |
 | **Güvenlik** | Yedek kopyalı atomik kayıt · döngüsel log dosyası · çökme penceresi sizi log dosyasına yönlendirir |
 
 ### Gereksinimler
@@ -213,7 +218,9 @@ sizin bilgisayarınızda kalır.
 
 **Windows, Python gerekmez:** [son sürümden](https://github.com/IACBI/teleprompter/releases/latest)
 `TelePrompter.exe` dosyasını indirin. Sürümle birlikte bir wheel ve bir kaynak
-arşivi de yayımlanır.
+arşivi de yayımlanır. PDF içe aktarma, ses algılama ve global kısayollar isteğe
+bağlı paketlere dayanır; bunlar `.exe` içinde yoktur. Gerekiyorsa aşağıdaki gibi
+Python ile kurun.
 
 Depoyu klonladıysanız:
 
@@ -232,7 +239,7 @@ wheel dosyasını kullanın.
 teleprompter
 ```
 
-`python -m teleprompter` de aynı şekilde çalışır. Yan yana iki pencere açılır:
+`python -m teleprompter` de aynı şekilde çalışır. İki pencere açılır:
 kontrol paneli ve prompter. Metninizi yazın ya da içe aktarın, **Play**'e basın
 (ya da Ctrl+Enter) ve prompter'ı konumlandırmak için üst kenarındaki şeridi
 sürükleyin.
@@ -260,7 +267,9 @@ kısayolların tamamı ise [klavye kısayolları](docs/keyboard.md) belgesinde.
 
 Her şey uygulama içinden ayarlanır; elle düzenlenecek bir yapılandırma dosyası
 yok. Ayarlar, kayıtlı scriptler ve prova geçmişi `state.json` dosyasında tutulur.
-Bir önceki sürüm yanında `state.json.bak` olarak saklanır.
+Bir önceki sürüm yanında `state.json.bak` olarak saklanır. Dosya bozulursa üzerine
+yazılmaz, `state.json.damaged` adıyla kenara alınır. İki kopya birbirinin
+kaydını ezeceği için TelePrompter aynı anda yalnızca bir kez açılabilir.
 
 | Platform | `state.json` | Loglar |
 |---|---|---|

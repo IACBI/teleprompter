@@ -47,7 +47,9 @@ communicate, how threads are marshalled, and how to add a page or a script tag.
 - **One thing at a time.** A bug fix and a refactor in the same diff take three
   times as long to review.
 - **A test alongside a behaviour change.** `tests/test_script.py` is usually the
-  cheapest place to start. UI wiring goes in `tests/test_ui.py`.
+  cheapest place to start. UI wiring goes in `tests/test_ui.py`, what happens to
+  the user's work in `tests/test_actions.py`, and layout, painting and motion in
+  `tests/test_windows.py`.
 - **Comments that explain *why*.** The code already says what it does. A comment
   earns its place by recording a constraint, a workaround, or something
   surprising.

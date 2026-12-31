@@ -6,6 +6,90 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+## [2.1.0] — 2026-12-31
+
+A new look, smoother motion, and a long list of repairs from three independent
+reviews of the code. Scripts and settings carry over unchanged.
+
+If you downloaded `TelePrompter.exe` for 2.0.0 or 2.0.1 and it only showed an
+error, this is the version to use.
+
+### Added
+
+- **Seven interface themes:** Studio, Midnight, Moss, Plum, Daylight, Paper and
+  High contrast, or follow the system. Text and status colours meet WCAG AA in
+  all of them.
+- **More prompter presets.** There are eight now, picked from a preview instead
+  of a list.
+- **Reduce motion**, under Settings, turns off every transition. The script
+  itself still scrolls.
+- **The outline and the editor follow the read.** The current chapter is selected
+  as the script moves.
+- **Margin arrows** mark the eye line on the prompter.
+
+### Changed
+
+- The control panel has been laid out again: clearer type sizes, steadier
+  spacing, and a transport bar that keeps its shape in a narrow window.
+- The word highlight flows from one word to the next instead of hopping, and a
+  jump glides to its destination.
+- The prompter draws at the refresh rate of the screen it is on.
+- Only one copy of TelePrompter runs at a time. Two used to overwrite each
+  other's scripts.
+- Only complete read-throughs enter the rehearsal history. Starting half-way or
+  skipping ahead used to record impossible speeds.
+- Files with more than 200,000 lines are refused on import.
+- Global shortcuts are ignored while TelePrompter itself is in front. They used
+  to react to every space typed in the editor.
+
+### Fixed
+
+- **The Windows executable starts.** In 2.0.0 and 2.0.1 it stopped with an import
+  error, and the release check mistook the error message for a running program.
+- **PDF export works.** It failed every time. Long headings now wrap, and an
+  existing file is only replaced once the new one is complete.
+- **Your place is kept while you edit.** Adding or removing text no longer moves
+  the prompter away from the line being read, and another script starts from its
+  own beginning.
+- **Work is not replaced silently.** Importing asks first and can be undone, and
+  saving under a name that is already taken asks before replacing that script.
+- **A failed save says so.** Closing the window with unsaved work offers to try
+  again, and saved scripts reach the disk immediately.
+- **An unreadable state file is set aside** as `state.json.damaged` and never
+  replaces the good backup.
+- The chosen screen and full screen are restored at start-up. Leaving full screen
+  returns to the previous window size.
+- The buttons on the prompter no longer capture <kbd>Space</kbd>, and a key held
+  down counts as one press.
+- Next and previous chapter no longer jump the wrong way at either end of the
+  script.
+- An empty script no longer plays forever.
+- A presenter note stays visible for its whole paragraph, not only its first line.
+- An unplugged microphone is noticed and reported.
+- On macOS the prompter and the notes stay visible while another application is in
+  front. On Wayland the prompter can be dragged. Neither has been tried on a real
+  machine yet, so reports are welcome.
+- Damaged values in `state.json` can no longer stop the application from starting.
+
+### Security
+
+- **Chapter titles and script names are always shown literally.** A crafted title
+  in an imported script could make its tooltip load a file or contact a server.
+- **Chapter tags are parsed in linear time.** A line with thousands of spaces
+  could freeze the application.
+- **Very long words no longer exhaust memory.** Text without spaces could produce
+  a single line millions of pixels wide.
+- Only regular files are imported, and never more than the limit is read.
+- Releases run the test suite before they are built, and the dependency audit
+  covers the optional packages.
+
+### Performance
+
+- Resizing the prompter or dragging a size slider no longer re-wraps a long
+  script on every step.
+- After an edit only the paragraphs that changed are measured again.
+- Nothing is written to disk while nothing has changed.
+
 ## [2.0.1] — 2026-10-26
 
 A security and reliability update. No settings or script formats change.
@@ -150,4 +234,4 @@ Measured on a 10,000-word script at 1200×800, software raster backend:
 
 ## [1.0.0]
 
-The original single-file PyQt5 application, kept for reference in `legacy/`.
+The original single-file PyQt5 application.
