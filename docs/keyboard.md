@@ -14,7 +14,8 @@
 | <kbd>Ctrl</kbd>+<kbd>Z</kbd> / <kbd>Ctrl</kbd>+<kbd>Y</kbd> | Undo / redo in the editor |
 
 Panel shortcuts use <kbd>Ctrl</kbd> so that plain letters keep working while you
-are typing a script.
+are typing a script. While the cursor is in a text field, <kbd>Ctrl</kbd>+<kbd>←</kbd>
+and <kbd>Ctrl</kbd>+<kbd>→</kbd> move it by a word, as they do everywhere else.
 
 ## Prompter window
 
@@ -26,7 +27,7 @@ These apply when the prompter window has focus.
 | <kbd>↑</kbd> / <kbd>↓</kbd> | Faster / slower |
 | <kbd>←</kbd> / <kbd>→</kbd> | Nudge back / forward two lines |
 | <kbd>R</kbd> | Back to the start |
-| <kbd>Esc</kbd> | Leave full screen, or rewind |
+| <kbd>Esc</kbd> | Leave full screen, or go back to the start |
 | <kbd>F11</kbd> | Toggle full screen |
 | Mouse wheel | Faster / slower |
 | <kbd>Ctrl</kbd> + wheel | Scrub through the script |
@@ -47,5 +48,5 @@ so you cannot knock the window out of position by mis-clicking during a read.
 ## Global shortcuts
 
 Turned **off** by default. When enabled on the Settings page, <kbd>Space</kbd>
-and <kbd>R</kbd> control the prompter from any application. See
+and <kbd>R</kbd> control the prompter while another application is in front. See
 [privacy.md](privacy.md) for what that involves.

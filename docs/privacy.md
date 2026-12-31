@@ -18,14 +18,16 @@ What this means in practice:
   shortcut works. TelePrompter acts on two keys and ignores everything else; it
   does not store, log or transmit keystrokes. The capability is still there,
   which is why the feature is opt-in and says so on the page.
-- **Those two keys are claimed everywhere.** Pressing <kbd>Space</kbd> in a
-  browser or a document will control the prompter instead. Turn the feature off
-  when you are not on air.
+- **Those two keys do two things at once.** Pressing <kbd>Space</kbd> in a
+  browser or a document types the space there and also starts or stops the
+  script. Turn the feature off when you are not on air. Inside TelePrompter the
+  global shortcuts are ignored, so writing a script is not affected.
 - **Antivirus and endpoint-protection tools may flag it.** A keyboard hook is
   the same mechanism a keylogger uses, and scanners cannot tell intent from
   mechanism. This is expected.
-- **The hook is released** when you switch the feature off and when the
-  application quits.
+- **Switching the feature off** stops TelePrompter from reacting to keys at once.
+  The `keyboard` package cannot remove its hook while the application is running,
+  so the hook itself only goes away when you quit.
 - **On Linux** it usually needs permission to read input devices, which often
   means running with elevated privileges. Consider whether that trade is worth
   it for your setup.
@@ -45,6 +47,7 @@ script scrolls while you speak and waits while you do not.
   disk, nothing leaves the machine. A single floating-point loudness number is
   kept in memory and overwritten on the next block.
 - **The device is released** the moment you switch the feature off, and on quit.
+  If the microphone is unplugged, voice detection turns itself off and says so.
 - **macOS will show its own microphone permission prompt** the first time, as it
   does for any application.
 
@@ -54,6 +57,8 @@ script scrolls while you speak and waits while you do not.
 |---|---|
 | Settings, saved scripts, last script, rehearsal history | `state.json` in the app config folder |
 | A single previous generation of that file | `state.json.bak` beside it |
+| The file itself, if it was ever found unreadable | `state.json.damaged` beside it |
+| Small interface icons and a lock file, with nothing personal in them | `glyphs` and `running.lock` beside it |
 | Rotating diagnostic log, capped at 3 × 2 MB | the app log folder |
 
 Both folders can be opened from **Settings → Diagnostics**. Nothing is written

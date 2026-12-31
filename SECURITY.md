@@ -4,8 +4,8 @@
 
 | Version | Supported |
 |---|---|
-| 2.0.x | Yes |
-| 1.x | No. Superseded by 2.0; please upgrade. |
+| 2.1.x | Yes |
+| 2.0.x and older | No. Please upgrade to 2.1. |
 
 ## Reporting a vulnerability
 
@@ -60,16 +60,19 @@ Out of scope:
 ## Hardening already in place
 
 - State is written atomically (temp file, flush, `os.replace`) with a backup
-  copy. An unreadable file is reported rather than silently discarded.
-- Script imports are bounded: 25 MB of text, and PDFs of up to 100 MB and 2,000
-  pages. Files are checked for binary content before they are decoded.
+  copy. An unreadable file is reported and set aside, never overwritten.
+- A failed save is reported, and closing the window asks before unsaved work is
+  given up.
+- Script imports are bounded: 25 MB of text, 200,000 lines, and PDFs of up to
+  100 MB and 2,000 pages. Only regular files are read, and they are checked for
+  binary content before they are decoded.
 - A PDF over 100 MB is refused before it is opened, and extraction stops once the
   text passes the 25 MB limit.
-- Note parsing runs in linear time, so a crafted line cannot make the editor's
-  repaint take quadratic time.
-- User-authored text is rendered as plain text everywhere it is displayed, so
-  markup in a script cannot be interpreted or used to load local resources.
+- Script tags are parsed in linear time, so a crafted line cannot stall the
+  editor. A very long word is split into lines no wider than the window.
+- User-authored text is shown as plain text everywhere, tooltips and dialogs
+  included, so markup in a script cannot load a file or contact a server.
 - Callbacks from the keyboard hook and the audio thread are passed to the GUI
   thread through Qt signals. They never touch a widget directly.
-- `pip-audit` runs on every push in CI, against both runtime and development
-  dependencies.
+- `pip-audit` runs on every push in CI, against the runtime, optional and
+  development dependencies.
